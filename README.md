@@ -13,6 +13,9 @@
   <a href="https://github.com/maxkunev/fvkLI/releases/latest">
     <img src="https://img.shields.io/github/v/release/maxkunev/fvkLI?color=1DB954&style=for-the-badge" alt="Latest Release" />
   </a>
+   <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-GPLv3-blue?style=for-the-badge" alt="GPL-3.0 License" />
+  </a>
   <img src="https://img.shields.io/badge/Platform-Android-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android" />
   <img src="https://img.shields.io/badge/Kotlin-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin" />
   <img src="https://img.shields.io/badge/Jetpack%20Compose-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose" />
@@ -40,6 +43,10 @@ Most music apps lock your library behind constant internet connections, paid sub
 
 ## Features
 
+- **Custom Playlists:** Create, rename, drag-and-drop reorder, disband, or delete playlists directly from the main shelf or expandable folder overlay, complete with custom covers and 4-track auto-collages.
+- **JSON Backup & Restore:** Selectively export playlists and track links (save to device or share) and restore them in the background with smart URL duplicate detection.
+- **Local Media Import:** Import audio files or automatically extract audio tracks from local videos on your device.
+
 ### Audio Extraction & Sharing
 - **One-Tap System Share Import:** Appears in Android's native **Share** sheet across YouTube, TikTok, SoundCloud, and browsers—automatically strips extra caption text and opens the download dialog ready to go.
 - **Direct URL Download:** Paste any supported media link via the floating `+` button powered by `youtubedl-android` (`yt-dlp`).
@@ -58,8 +65,10 @@ Most music apps lock your library behind constant internet connections, paid sub
 ## Installation
 
 1. Open the [**Latest Release**](https://github.com/maxkunev/fvkLI/releases/latest) page.
-2. Download **`LI-v0.2.1.apk`** (or the latest APK) from the **Assets** section.
+2. Download the latest **`LI-v0.3.0.apk`** from the **Assets** section.
 3. Open the downloaded file on your Android device (**Android 7.0 / API 24+**) and allow installation from unknown sources if prompted.
+
+> **Tip:** You can track automatic updates directly from GitHub Releases using [**Obtainium**](https://github.com/ImranR98/Obtainium).
 
 ## Tech Stack & Architecture
 
@@ -81,8 +90,9 @@ Most music apps lock your library behind constant internet connections, paid sub
 - [x] Direct downloading via Android **Share** menu from YouTube / TikTok
 - [x] Outgoing single & batch audio file sharing (`Artist - Title`)
 - [x] Settings screen with storage stats, cache cleaner & legal notices
-- [ ] Custom playlists & queue reordering
-- [ ] Instant library search & filtering
+- [x] Custom playlists with drag-and-drop reordering & cover customization
+- [x] Selective JSON library export/import with URL duplicate detection
+- [ ] Playback queue reordering
 - [ ] Playback speed control & audio equalizer
 - [ ] Local on-device AI for automatic metadata cleanup & lyrics/subtitles
 

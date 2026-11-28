@@ -98,7 +98,8 @@ private enum class LegalDoc(val title: String, val body: String) {
     ),
     LICENSES(
         title = "Open Source Licenses",
-        body = "fvkLI uses the following open-source software:\n\n" +
+        body = "fvkLI is open-source software licensed under the GNU General Public License v3.0 (GPL-3.0).\n\n" +
+                "fvkLI uses the following open-source software:\n\n" +
                 "• yt-dlp — The Unlicense\n" +
                 "• FFmpeg — LGPL v2.1+ / GPL v2+\n" +
                 "• youtubedl-android — GPL v3.0\n" +
