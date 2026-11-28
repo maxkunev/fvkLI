@@ -101,6 +101,10 @@ Most music apps lock your library behind constant internet connections, paid sub
 **LI (fvkLI)** is an independent open-source project intended solely for personal, non-commercial use. Users are responsible for complying with local copyright laws and the Terms of Service of any third-party platforms from which they access content.
 
 ---
+## License
+This project is licensed under the [GNU General Public License v3.0](LICENSE).
+
+---
 
 <details>
 <summary>Keywords & Topics</summary>
