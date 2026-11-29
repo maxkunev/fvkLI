@@ -67,15 +67,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.fvkli.models.Track
 import com.example.fvkli.ui.components.common.DarkDialog
-import java.io.File
-import java.util.Locale
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Upload
-import com.example.fvkli.data.AudioDownloader
-import com.example.fvkli.data.ExportPreview
-import com.example.fvkli.data.ImportPreview
+import androidx.compose.runtime.rememberCoroutineScope
+import com.example.fvkli.core.util.FileUtils
+import com.example.fvkli.data.LibraryRepository
+import com.example.fvkli.data.YtDlpDownloader
+import com.example.fvkli.models.ExportPreview
+import com.example.fvkli.models.ImportPreview
+import kotlinx.coroutines.launch
 import com.example.fvkli.data.LibraryBackupManager
 import com.example.fvkli.models.Playlist
 import com.example.fvkli.service.DownloadService
@@ -118,11 +120,14 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
 
     var activeLegalDoc by remember { mutableStateOf<LegalDoc?>(null) }
     var exportPreview by remember { mutableStateOf<ExportPreview?>(null) }
     var importPreview by remember { mutableStateOf<ImportPreview?>(null) }
     var pendingExportJson by remember { mutableStateOf<String?>(null) }
+    var cacheBytes by remember { mutableLongStateOf(0L) }
+    var libraryBytes by remember { mutableLongStateOf(0L) }
 
     val exportFileSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -131,46 +136,47 @@ fun SettingsScreen(
         pendingExportJson = null
         if (uri == null || json == null) return@rememberLauncherForActivityResult
 
-        val ok = LibraryBackupManager.writeBackupToUri(context, uri, json)
-        Toast.makeText(
-            context,
-            if (ok) "Backup saved" else "Failed to save backup",
-            Toast.LENGTH_SHORT
-        ).show()
+        scope.launch {
+            val ok = LibraryBackupManager.writeBackupToUri(context, uri, json)
+            Toast.makeText(
+                context,
+                if (ok) "Backup saved" else "Failed to save backup",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
     }
-    var cacheBytes by remember { mutableLongStateOf(0L) }
 
     val importFilePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
-        LibraryBackupManager.parseImportJson(
-            context = context,
-            uri = uri,
-            existingPlaylists = playlists,
-            existingTracks = tracks
-        ).onSuccess { parsed ->
-            importPreview = parsed
-        }.onFailure { err ->
-            Toast.makeText(
-                context,
-                err.message ?: "Invalid backup file",
-                Toast.LENGTH_LONG
-            ).show()
+        scope.launch {
+            LibraryBackupManager.parseImportJson(
+                context = context,
+                uri = uri,
+                existingPlaylists = playlists,
+                existingTracks = tracks
+            ).onSuccess { parsed ->
+                importPreview = parsed
+            }.onFailure { err ->
+                Toast.makeText(
+                    context,
+                    err.message ?: "Invalid backup file",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }
     }
 
-    val libraryBytes = remember(tracks) {
-        tracks.sumOf { track ->
-            val audioSize = if (track.file.exists()) track.file.length() else 0L
-            val coverSize = if (track.coverFile?.exists() == true) track.coverFile.length() else 0L
-            audioSize + coverSize
+    LaunchedEffect(visible, tracks) {
+        if (visible) {
+            libraryBytes = LibraryRepository.calculateLibraryBytes(tracks)
         }
     }
 
     LaunchedEffect(visible) {
         if (visible) {
-            cacheBytes = calculateDirSize(context.cacheDir)
+            cacheBytes = LibraryRepository.calculateCacheBytes(context)
         } else {
             activeLegalDoc = null
             exportPreview = null
@@ -249,7 +255,7 @@ fun SettingsScreen(
                         icon = Icons.Rounded.Storage,
                         title = "Downloaded library",
                         subtitle = "${tracks.size} tracks on device",
-                        trailingText = formatBytes(libraryBytes),
+                        trailingText = FileUtils.formatBytes(libraryBytes),
                         showChevron = false,
                         onClick = null
                     )
@@ -258,12 +264,13 @@ fun SettingsScreen(
                         icon = Icons.Rounded.CleaningServices,
                         title = "Clear temporary cache",
                         subtitle = "Remove shared copies and temp files",
-                        trailingText = formatBytes(cacheBytes),
+                        trailingText = FileUtils.formatBytes(cacheBytes),
                         showChevron = false,
                         onClick = {
-                            clearCacheDir(context.cacheDir)
-                            cacheBytes = calculateDirSize(context.cacheDir)
-                            Toast.makeText(context, "Cache cleared", Toast.LENGTH_SHORT).show()
+                            scope.launch {
+                                cacheBytes = LibraryRepository.clearCache(context)
+                                Toast.makeText(context, "Cache cleared", Toast.LENGTH_SHORT).show()
+                            }
                         }
                     )
                 }
@@ -287,7 +294,7 @@ fun SettingsScreen(
                         title = "Import library (JSON)",
                         subtitle = "Restore playlists and tracks from a file",
                         onClick = {
-                            if (AudioDownloader.downloadState.value.isLoading) {
+                            if (YtDlpDownloader.downloadState.value.isLoading) {
                                 Toast.makeText(context, "Wait for current download to finish", Toast.LENGTH_SHORT).show()
                             } else {
                                 importFilePicker.launch(arrayOf("application/json", "text/plain", "*/*"))
@@ -419,9 +426,11 @@ fun SettingsScreen(
                     standaloneTracks = preview.standaloneExportable
                 )
                 exportPreview = null
-                val ok = LibraryBackupManager.shareBackupJson(context, json)
-                if (!ok) {
-                    Toast.makeText(context, "Failed to share backup", Toast.LENGTH_SHORT).show()
+                scope.launch {
+                    val ok = LibraryBackupManager.shareBackupJson(context, json)
+                    if (!ok) {
+                        Toast.makeText(context, "Failed to share backup", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         )
@@ -432,7 +441,7 @@ fun SettingsScreen(
             preview = preview,
             onDismiss = { importPreview = null },
             onConfirm = { selectedPlaylistNames, includeStandalone ->
-                if (AudioDownloader.downloadState.value.isLoading) {
+                if (YtDlpDownloader.downloadState.value.isLoading) {
                     Toast.makeText(context, "A download is already in progress", Toast.LENGTH_SHORT).show()
                     return@ImportLibraryDialog
                 }
@@ -562,34 +571,6 @@ private fun getAppVersionLabel(context: Context): String {
         }
         "v$versionName ($versionCode)"
     }.getOrDefault("unknown")
-}
-
-private fun calculateDirSize(dir: File?): Long {
-    if (dir == null || !dir.exists()) return 0L
-    var total = 0L
-    dir.listFiles()?.forEach { file ->
-        total += if (file.isDirectory) calculateDirSize(file) else file.length()
-    }
-    return total
-}
-
-private fun clearCacheDir(dir: File?) {
-    if (dir == null || !dir.exists()) return
-    dir.listFiles()?.forEach { child ->
-        child.deleteRecursively()
-    }
-}
-
-private fun formatBytes(bytes: Long): String {
-    if (bytes <= 0L) return "0 MB"
-    val kb = bytes / 1024.0
-    val mb = kb / 1024.0
-    val gb = mb / 1024.0
-    return when {
-        gb >= 1.0 -> String.format(Locale.US, "%.2f GB", gb)
-        mb >= 0.1 -> String.format(Locale.US, "%.1f MB", mb)
-        else -> String.format(Locale.US, "%.0f KB", kb.coerceAtLeast(1.0))
-    }
 }
 
 private fun openUrl(context: Context, url: String) {

@@ -72,6 +72,7 @@ import com.example.fvkli.ui.components.common.FloatingMenuRow
 import com.example.fvkli.ui.theme.FvkColors
 import com.example.fvkli.ui.theme.fvkOutlinedTextFieldColors
 import kotlin.math.roundToInt
+import com.example.fvkli.models.SortOption
 
 @Composable
 fun TrackContextMenuOverlay(
@@ -430,10 +431,6 @@ fun AddSourceMenuOverlay(
     }
 }
 
-enum class SortOption {
-    DATE,
-    NAME
-}
 
 @Composable
 fun SortMenuOverlay(

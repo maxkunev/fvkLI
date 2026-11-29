@@ -9,5 +9,6 @@ data class Track(
     val file: File,
     val coverFile: File? = null,
     val playlistId: String? = null,
-    val sourceUrl: String? = null
+    val sourceUrl: String? = null,
+    val createdAt: Long = 0L
 )

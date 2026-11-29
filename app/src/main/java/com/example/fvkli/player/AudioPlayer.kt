@@ -3,49 +3,72 @@ package com.example.fvkli.player
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import android.util.Log
 import androidx.core.content.ContextCompat
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.example.fvkli.models.Track
-import androidx.media3.common.C
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+data class PlaybackState(
+    val currentTrackId: String? = null,
+    val isPlaying: Boolean = false
+)
 
 object AudioPlayer {
+    private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
 
-    var currentTrackId by mutableStateOf<String?>(null)
-        private set
-    var isPlaying by mutableStateOf(false)
-        private set
+    private val _playbackState = MutableStateFlow(PlaybackState())
+    val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
 
     fun connect(context: Context) {
-        if (controller != null) return
+        if (controller != null || controllerFuture != null) return
         val appContext = context.applicationContext
         val token = SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))
         val future = MediaController.Builder(appContext, token).buildAsync()
+        controllerFuture = future
 
         future.addListener({
-            val ctrl = future.get()
-            controller = ctrl
-            ctrl.repeatMode = Player.REPEAT_MODE_ALL
-            currentTrackId = ctrl.currentMediaItem?.mediaId
-            isPlaying = ctrl.isPlaying
+            runCatching { future.get() }
+                .onSuccess { ctrl ->
+                    controller = ctrl
+                    ctrl.repeatMode = Player.REPEAT_MODE_ALL
+                    _playbackState.value = PlaybackState(
+                        currentTrackId = ctrl.currentMediaItem?.mediaId,
+                        isPlaying = ctrl.isPlaying
+                    )
 
-            ctrl.addListener(object : Player.Listener {
-                override fun onIsPlayingChanged(playing: Boolean) {
-                    isPlaying = playing
-                }
+                    ctrl.addListener(object : Player.Listener {
+                        override fun onIsPlayingChanged(playing: Boolean) {
+                            _playbackState.update { it.copy(isPlaying = playing) }
+                        }
 
-                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                    currentTrackId = mediaItem?.mediaId
+                        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                            _playbackState.update { it.copy(currentTrackId = mediaItem?.mediaId) }
+                        }
+                    })
                 }
-            })
+                .onFailure { err ->
+                    Log.e("AudioPlayer", "Failed to connect MediaController", err)
+                    controllerFuture = null
+                }
         }, ContextCompat.getMainExecutor(appContext))
+    }
+
+    fun release() {
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
+        controller = null
+        _playbackState.value = PlaybackState()
     }
 
     private fun Track.toMediaItem(): MediaItem {
@@ -66,7 +89,7 @@ object AudioPlayer {
 
     fun playFromList(tracks: List<Track>, clickedTrack: Track) {
         val ctrl = controller ?: return
-        if (currentTrackId == clickedTrack.id) {
+        if (_playbackState.value.currentTrackId == clickedTrack.id) {
             togglePlayPause()
             return
         }
@@ -75,7 +98,7 @@ object AudioPlayer {
         ctrl.repeatMode = Player.REPEAT_MODE_ALL
         ctrl.prepare()
         ctrl.play()
-        currentTrackId = clickedTrack.id
+        _playbackState.update { it.copy(currentTrackId = clickedTrack.id) }
     }
 
     fun togglePlayPause() {
@@ -120,14 +143,13 @@ object AudioPlayer {
             }
         }
         if (ctrl.mediaItemCount == 0) {
-            currentTrackId = null
-            isPlaying = false
+            _playbackState.value = PlaybackState()
         }
     }
 
     fun updateQueueAroundCurrent(newTracks: List<Track>) {
         val ctrl = controller ?: return
-        val curId = currentTrackId ?: return
+        val curId = _playbackState.value.currentTrackId ?: return
         val newCurrentIdx = newTracks.indexOfFirst { it.id == curId }
         if (newCurrentIdx < 0) return
 
@@ -150,12 +172,13 @@ object AudioPlayer {
             ctrl.addMediaItems(ctrl.mediaItemCount, after)
         }
     }
+
     fun stopAndClear() {
         controller?.stop()
         controller?.clearMediaItems()
-        isPlaying = false
-        currentTrackId = null
+        _playbackState.value = PlaybackState()
     }
+
     fun getNextTrackId(): String? {
         val ctrl = controller ?: return null
         if (ctrl.mediaItemCount <= 1) return null

@@ -41,9 +41,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.fvkli.data.ExportPreview
-import com.example.fvkli.data.ExportPreviewPlaylist
-import com.example.fvkli.data.ImportPreview
+import com.example.fvkli.models.ExportPreview
+import com.example.fvkli.models.ExportPreviewPlaylist
+import com.example.fvkli.models.ImportPreview
 import com.example.fvkli.ui.components.common.DarkDialog
 import com.example.fvkli.ui.theme.FvkColors
 

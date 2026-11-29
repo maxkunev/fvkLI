@@ -15,7 +15,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.fvkli.MainActivity
-import com.example.fvkli.data.AudioDownloader
+import com.example.fvkli.data.YtDlpDownloader
 import com.example.fvkli.data.DownloadState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,7 +23,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import com.example.fvkli.data.ImportTrackRequest
+import com.example.fvkli.models.ImportTrackRequest
 
 class DownloadService : Service() {
 
@@ -41,14 +41,14 @@ class DownloadService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_CANCEL -> {
-                AudioDownloader.cancelDownload(this)
+                YtDlpDownloader.cancelDownload()
                 return START_NOT_STICKY
             }
             ACTION_START_IMPORT -> {
                 val items = pendingImportItems
                 pendingImportItems = emptyList()
                 if (items.isEmpty()) {
-                    if (!AudioDownloader.downloadState.value.isLoading) stopSelf()
+                    if (!YtDlpDownloader.downloadState.value.isLoading) stopSelf()
                     return START_NOT_STICKY
                 }
                 if (downloadJob?.isActive == true) {
@@ -56,7 +56,7 @@ class DownloadService : Service() {
                 }
 
                 startForegroundWithNotification(
-                    AudioDownloader.downloadState.value.copy(
+                    YtDlpDownloader.downloadState.value.copy(
                         isLoading = true,
                         totalCount = items.size,
                         statusText = "Preparing import..."
@@ -65,7 +65,7 @@ class DownloadService : Service() {
                 observeDownloadState()
 
                 downloadJob = serviceScope.launch {
-                    val result = AudioDownloader.downloadImportBatch(this@DownloadService, items)
+                    val result = YtDlpDownloader.downloadImportBatch(this@DownloadService, items)
                     observerJob?.cancel()
                     ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
 
@@ -79,7 +79,7 @@ class DownloadService : Service() {
                 val url = intent.getStringExtra(EXTRA_URL)?.trim().orEmpty()
                 val targetPlaylistId = intent.getStringExtra(EXTRA_PLAYLIST_ID)?.takeIf { it.isNotBlank() }
                 if (url.isBlank()) {
-                    if (!AudioDownloader.downloadState.value.isLoading) stopSelf()
+                    if (!YtDlpDownloader.downloadState.value.isLoading) stopSelf()
                     return START_NOT_STICKY
                 }
                 if (downloadJob?.isActive == true) {
@@ -87,7 +87,7 @@ class DownloadService : Service() {
                 }
 
                 startForegroundWithNotification(
-                    AudioDownloader.downloadState.value.copy(
+                    YtDlpDownloader.downloadState.value.copy(
                         isLoading = true,
                         statusText = "Fetching info..."
                     )
@@ -95,7 +95,7 @@ class DownloadService : Service() {
                 observeDownloadState()
 
                 downloadJob = serviceScope.launch {
-                    val result = AudioDownloader.downloadAudio(this@DownloadService, url, targetPlaylistId)
+                    val result = YtDlpDownloader.downloadAudio(this@DownloadService, url, targetPlaylistId)
                     observerJob?.cancel()
                     ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
 
@@ -116,7 +116,7 @@ class DownloadService : Service() {
             var lastStatus = ""
             var lastCount = -1
 
-            AudioDownloader.downloadState.collect { state ->
+            YtDlpDownloader.downloadState.collect { state ->
                 if (!state.isLoading) return@collect
                 val now = SystemClock.elapsedRealtime()
                 val importantChange = state.statusText != lastStatus || state.downloadedCount != lastCount
