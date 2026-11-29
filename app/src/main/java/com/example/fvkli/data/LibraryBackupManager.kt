@@ -100,7 +100,7 @@ object LibraryBackupManager {
             }
         }
 
-        // TikTok
+
         if (rawHost.endsWith("tiktok.com")) {
             val segments = uri.pathSegments
             val mediaIdx = segments.indexOfFirst { it == "video" || it == "photo" }
@@ -112,7 +112,7 @@ object LibraryBackupManager {
             return "tt:$rawHost$cleanPath"
         }
 
-        // Остальные ссылки: убираем трекинговые query-параметры и хвостовой слеш
+
         val cleanPath = uri.path?.trimEnd('/').orEmpty()
         val keptParams = runCatching {
             uri.queryParameterNames
@@ -240,7 +240,7 @@ object LibraryBackupManager {
                 if (exists()) listFiles()?.forEach { it.delete() }
                 mkdirs()
             }
-            val stamp = SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.US).format(Date())
+
             val outFile = File(shareDir, defaultBackupFileName())
             outFile.writeText(jsonContent)
 
@@ -263,6 +263,8 @@ object LibraryBackupManager {
             }
             context.startActivity(chooser)
             true
+        }.onFailure {
+            android.util.Log.e("LibraryBackup", "Failed to share backup", it)
         }.getOrDefault(false)
     }
 

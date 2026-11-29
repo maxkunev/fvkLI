@@ -1,4 +1,4 @@
-package com.example.fvkli.ui.theme.screens
+package com.example.fvkli.ui.screens
 
 import android.content.Context
 import android.content.Intent
@@ -16,7 +16,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -67,7 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.fvkli.models.Track
-import com.example.fvkli.ui.theme.components.DarkDialog
+import com.example.fvkli.ui.components.common.DarkDialog
 import java.io.File
 import java.util.Locale
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -80,8 +79,8 @@ import com.example.fvkli.data.ImportPreview
 import com.example.fvkli.data.LibraryBackupManager
 import com.example.fvkli.models.Playlist
 import com.example.fvkli.service.DownloadService
-import com.example.fvkli.ui.theme.components.ExportLibraryDialog
-import com.example.fvkli.ui.theme.components.ImportLibraryDialog
+import com.example.fvkli.ui.components.ExportLibraryDialog
+import com.example.fvkli.ui.components.ImportLibraryDialog
 
 private enum class LegalDoc(val title: String, val body: String) {
     PRIVACY(
@@ -562,7 +561,7 @@ private fun getAppVersionLabel(context: Context): String {
             packageInfo.versionCode.toLong()
         }
         "v$versionName ($versionCode)"
-    }.getOrDefault("v0.2.1")
+    }.getOrDefault("unknown")
 }
 
 private fun calculateDirSize(dir: File?): Long {

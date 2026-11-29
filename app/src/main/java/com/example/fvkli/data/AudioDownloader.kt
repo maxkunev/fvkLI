@@ -1061,13 +1061,19 @@ object AudioDownloader {
     }
 
     private fun extractAudioFromVideo(context: Context, uri: Uri, outFile: File): Boolean {
+        var extractor: MediaExtractor? = null
+        var muxer: MediaMuxer? = null
+        var muxerStarted = false
+
         return runCatching {
-            val extractor = MediaExtractor()
-            extractor.setDataSource(context, uri, null)
+            val activeExtractor = MediaExtractor().also {
+                it.setDataSource(context, uri, null)
+                extractor = it
+            }
             var audioIndex = -1
             var audioFormat: MediaFormat? = null
-            for (i in 0 until extractor.trackCount) {
-                val format = extractor.getTrackFormat(i)
+            for (i in 0 until activeExtractor.trackCount) {
+                val format = activeExtractor.getTrackFormat(i)
                 val mime = format.getString(MediaFormat.KEY_MIME) ?: ""
                 if (mime.startsWith("audio/")) {
                     audioIndex = i
@@ -1076,30 +1082,36 @@ object AudioDownloader {
                 }
             }
             if (audioIndex < 0 || audioFormat == null) {
-                extractor.release()
-                return false
+                return@runCatching false
             }
-            extractor.selectTrack(audioIndex)
-            val muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            val muxerTrack = muxer.addTrack(audioFormat)
-            muxer.start()
+
+            activeExtractor.selectTrack(audioIndex)
+            val activeMuxer = MediaMuxer(
+                outFile.absolutePath,
+                MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
+            ).also { muxer = it }
+
+            val muxerTrack = activeMuxer.addTrack(audioFormat)
+            activeMuxer.start()
+            muxerStarted = true
 
             val buffer = ByteBuffer.allocate(256 * 1024)
             val info = MediaCodec.BufferInfo()
             while (true) {
-                val sampleSize = extractor.readSampleData(buffer, 0)
+                val sampleSize = activeExtractor.readSampleData(buffer, 0)
                 if (sampleSize < 0) break
                 info.offset = 0
                 info.size = sampleSize
-                info.presentationTimeUs = extractor.sampleTime
-                info.flags = extractor.sampleFlags
-                muxer.writeSampleData(muxerTrack, buffer, info)
-                extractor.advance()
+                info.presentationTimeUs = activeExtractor.sampleTime
+                info.flags = activeExtractor.sampleFlags
+                activeMuxer.writeSampleData(muxerTrack, buffer, info)
+                activeExtractor.advance()
             }
-            muxer.stop()
-            muxer.release()
-            extractor.release()
             true
+        }.also {
+            if (muxerStarted) runCatching { muxer?.stop() }
+            runCatching { muxer?.release() }
+            runCatching { extractor?.release() }
         }.getOrElse {
             outFile.delete()
             false
@@ -1107,14 +1119,17 @@ object AudioDownloader {
     }
 
     private fun extractEmbeddedCover(context: Context, uri: Uri, targetCover: File) {
-        runCatching {
-            val retriever = MediaMetadataRetriever()
+        val retriever = MediaMetadataRetriever()
+        try {
             retriever.setDataSource(context, uri)
             val bytes = retriever.embeddedPicture
-            retriever.release()
             if (bytes != null && BitmapFactory.decodeByteArray(bytes, 0, bytes.size) != null) {
                 targetCover.writeBytes(bytes)
             }
+        } catch (_: Exception) {
+
+        } finally {
+            runCatching { retriever.release() }
         }
     }
 }

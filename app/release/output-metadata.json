@@ -4,7 +4,7 @@
     "type": "APK",
     "kind": "Directory"
   },
-  "applicationId": "com.example.fvkli",
+  "applicationId": "io.github.maxkunev.fvkli",
   "variantName": "release",
   "elements": [
     {

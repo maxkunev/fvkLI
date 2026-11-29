@@ -1,6 +1,9 @@
-package com.example.fvkli.ui.theme.components
+package com.example.fvkli.ui.components
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -18,22 +21,30 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.Shortcut
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircleOutline
+import androidx.compose.material.icons.rounded.DriveFileMove
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PlaylistRemove
+import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,44 +52,27 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.fvkli.models.Track
-import kotlin.math.roundToInt
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.rounded.SwapVert
-import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.IconButton
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.foundation.layout.requiredSize
-import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.Smartphone
-import androidx.compose.material.icons.rounded.CheckCircleOutline
-import androidx.compose.material.icons.automirrored.rounded.Shortcut
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.DriveFileMove
-import androidx.compose.material.icons.rounded.PlaylistRemove
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
+import com.example.fvkli.models.Track
+import com.example.fvkli.ui.components.common.CoverPicker
+import com.example.fvkli.ui.components.common.DarkDialog
+import com.example.fvkli.ui.components.common.FloatingMenuCard
+import com.example.fvkli.ui.components.common.FloatingMenuDivider
+import com.example.fvkli.ui.components.common.FloatingMenuRow
+import com.example.fvkli.ui.theme.FvkColors
+import com.example.fvkli.ui.theme.fvkOutlinedTextFieldColors
+import kotlin.math.roundToInt
+
 @Composable
 fun TrackContextMenuOverlay(
     track: Track?,
@@ -141,7 +135,7 @@ fun TrackContextMenuOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f))
+                    .background(FvkColors.Scrim)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -171,78 +165,48 @@ fun TrackContextMenuOverlay(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color(0xFF252525),
-                        shadowElevation = 12.dp,
+                    FloatingMenuCard(
                         modifier = Modifier
                             .offset { IntOffset(menuOffsetX, 0) }
                             .width(menuWidthDp)
                     ) {
-                        Column {
-                            ContextMenuRow("Select", Icons.Rounded.CheckCircleOutline) {
+                        FloatingMenuRow("Select", Icons.Rounded.CheckCircleOutline) {
+                            onDismiss()
+                            onSelect(selectedTrack)
+                        }
+                        FloatingMenuDivider()
+                        FloatingMenuRow(
+                            text = if (inPlaylist) "Move to playlist" else "Add to playlist",
+                            icon = if (inPlaylist) Icons.Rounded.DriveFileMove else Icons.AutoMirrored.Rounded.PlaylistAdd
+                        ) {
+                            onDismiss()
+                            onAddOrMoveToPlaylist(selectedTrack)
+                        }
+                        if (inPlaylist) {
+                            FloatingMenuDivider()
+                            FloatingMenuRow("Remove from playlist", Icons.Rounded.PlaylistRemove) {
                                 onDismiss()
-                                onSelect(selectedTrack)
+                                onRemoveFromPlaylist(selectedTrack)
                             }
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-                            ContextMenuRow(
-                                text = if (inPlaylist) "Move to playlist" else "Add to playlist",
-                                icon = if (inPlaylist) Icons.Rounded.DriveFileMove else Icons.AutoMirrored.Rounded.PlaylistAdd
-                            ) {
-                                onDismiss()
-                                onAddOrMoveToPlaylist(selectedTrack)
-                            }
-                            if (inPlaylist) {
-                                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-                                ContextMenuRow("Remove from playlist", Icons.Rounded.PlaylistRemove) {
-                                    onDismiss()
-                                    onRemoveFromPlaylist(selectedTrack)
-                                }
-                            }
-                            ContextMenuRow("Share", Icons.AutoMirrored.Rounded.Shortcut) {
-                                onDismiss()
-                                onShare(selectedTrack)
-                            }
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-                            ContextMenuRow("Edit", Icons.Filled.Edit) {
-                                onDismiss()
-                                onEdit(selectedTrack)
-                            }
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-                            ContextMenuRow("Delete", Icons.Filled.Delete, Color(0xFFFF5252)) {
-                                onDismiss()
-                                onDelete(selectedTrack)
-                            }
+                        }
+                        FloatingMenuDivider()
+                        FloatingMenuRow("Share", Icons.AutoMirrored.Rounded.Shortcut) {
+                            onDismiss()
+                            onShare(selectedTrack)
+                        }
+                        FloatingMenuDivider()
+                        FloatingMenuRow("Edit", Icons.Filled.Edit) {
+                            onDismiss()
+                            onEdit(selectedTrack)
+                        }
+                        FloatingMenuDivider()
+                        FloatingMenuRow("Delete", Icons.Filled.Delete, FvkColors.Danger) {
+                            onDismiss()
+                            onDelete(selectedTrack)
                         }
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun ContextMenuRow(
-    text: String,
-    icon: ImageVector,
-    color: Color = Color.White,
-    iconFirst: Boolean = false,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 13.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = if (iconFirst) Arrangement.spacedBy(12.dp) else Arrangement.SpaceBetween
-    ) {
-        if (iconFirst) {
-            Icon(icon, contentDescription = text, tint = color, modifier = Modifier.size(19.dp))
-            Text(text, color = color, fontSize = 15.sp)
-        } else {
-            Text(text, color = color, fontSize = 15.sp)
-            Icon(icon, contentDescription = text, tint = color, modifier = Modifier.size(19.dp))
         }
     }
 }
@@ -260,13 +224,13 @@ fun DeleteSelectedTracksDialog(
             onDismissRequest = onDismiss,
             title = "Delete tracks?",
             confirmText = "Delete",
-            confirmColor = Color(0xFFFF5252),
+            confirmColor = FvkColors.Danger,
             onConfirm = onConfirmDelete
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Delete $label from your device?")
                 if (!warningNote.isNullOrBlank()) {
-                    Text(warningNote, color = Color(0xFFFF8A80), fontSize = 13.sp)
+                    Text(warningNote, color = FvkColors.DangerSoft, fontSize = 13.sp)
                 }
             }
         }
@@ -295,16 +259,7 @@ fun EditTrackDialog(
         }
 
         val hasCover = pickedCoverUri != null || (!removeCover && selectedTrack.coverFile?.exists() == true)
-
-        val fieldColors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = Color.White,
-            unfocusedTextColor = Color.White,
-            cursorColor = Color(0xFF1DB954),
-            focusedBorderColor = Color(0xFF1DB954),
-            unfocusedBorderColor = Color(0xFF444444),
-            focusedLabelColor = Color(0xFF1DB954),
-            unfocusedLabelColor = Color(0xFFB3B3B3)
-        )
+        val fieldColors = fvkOutlinedTextFieldColors()
 
         DarkDialog(
             onDismissRequest = onDismiss,
@@ -317,14 +272,13 @@ fun EditTrackDialog(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(96.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0xFF282828))
-                        .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
-                        .clickable { imagePicker.launch("image/*") },
-                    contentAlignment = Alignment.Center
+                CoverPicker(
+                    onPickClick = { imagePicker.launch("image/*") },
+                    actionText = if (hasCover) "Remove cover" else null,
+                    onActionClick = {
+                        pickedCoverUri = null
+                        removeCover = true
+                    }
                 ) {
                     when {
                         pickedCoverUri != null -> {
@@ -347,44 +301,10 @@ fun EditTrackDialog(
                             Icon(
                                 imageVector = Icons.Rounded.MusicNote,
                                 contentDescription = "Pick cover",
-                                tint = Color(0xFF9E9E9E),
+                                tint = FvkColors.TextMuted,
                                 modifier = Modifier.size(34.dp)
                             )
                         }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(5.dp)
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.72f))
-                            .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Edit,
-                            contentDescription = "Change cover",
-                            tint = Color.White,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                }
-
-                if (hasCover) {
-                    TextButton(
-                        onClick = {
-                            pickedCoverUri = null
-                            removeCover = true
-                        },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                    ) {
-                        Text(
-                            text = "Remove cover",
-                            color = Color(0xFFB3B3B3),
-                            fontSize = 12.sp
-                        )
                     }
                 }
 
@@ -409,7 +329,6 @@ fun EditTrackDialog(
     }
 }
 
-
 @Composable
 fun DeleteTrackDialog(
     track: Track?,
@@ -422,71 +341,17 @@ fun DeleteTrackDialog(
             onDismissRequest = onDismiss,
             title = "Delete track?",
             confirmText = "Delete",
-            confirmColor = Color(0xFFFF5252),
+            confirmColor = FvkColors.Danger,
             onConfirm = { onConfirmDelete(selectedTrack) }
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Delete \"${selectedTrack.title}\" from your device?")
                 if (!warningNote.isNullOrBlank()) {
-                    Text(warningNote, color = Color(0xFFFF8A80), fontSize = 13.sp)
+                    Text(warningNote, color = FvkColors.DangerSoft, fontSize = 13.sp)
                 }
             }
         }
     }
-}
-
-@Composable
-fun DarkDialog(
-    onDismissRequest: () -> Unit,
-    title: String,
-    confirmText: String,
-    onConfirm: () -> Unit,
-    confirmColor: Color = Color(0xFF1DB954),
-    confirmEnabled: Boolean = true,
-    dismissText: String? = "Cancel",
-    dismissColor: Color = Color(0xFFB3B3B3),
-    onDismissButtonClick: (() -> Unit)? = null,
-    titleTrailing: (@Composable () -> Unit)? = null,
-    content: @Composable () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismissRequest,
-        containerColor = Color(0xFF1E1E1E),
-        titleContentColor = Color.White,
-        textContentColor = Color(0xFFB3B3B3),
-        shape = RoundedCornerShape(16.dp),
-        title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = title,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
-                titleTrailing?.invoke()
-            }
-        },
-        text = content,
-        confirmButton = {
-            TextButton(onClick = onConfirm, enabled = confirmEnabled) {
-                Text(
-                    text = confirmText,
-                    color = if (confirmEnabled) confirmColor else Color.Gray,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-        },
-        dismissButton = {
-            if (dismissText != null) {
-                TextButton(onClick = onDismissButtonClick ?: onDismissRequest) {
-                    Text(dismissText, color = dismissColor)
-                }
-            }
-        }
-    )
 }
 
 @Composable
@@ -522,39 +387,34 @@ fun AddSourceMenuOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.45f))
+                .background(FvkColors.Scrim)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = onDismiss
                 )
         ) {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = Color(0xFF252525),
-                shadowElevation = 12.dp,
+            FloatingMenuCard(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(end = 16.dp, bottom = menuBottomPadding)
-                    .width(100.dp)
+                    .width(108.dp)
             ) {
-                Column {
-                    ContextMenuRow("Link", Icons.Rounded.Link, iconFirst = true) {
-                        onDismiss()
-                        onFromLinkClick()
-                    }
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-                    ContextMenuRow("Local", Icons.Rounded.Smartphone, iconFirst = true) {
-                        onDismiss()
-                        onFromDeviceClick()
-                    }
+                FloatingMenuRow("Link", Icons.Rounded.Link, iconFirst = true) {
+                    onDismiss()
+                    onFromLinkClick()
+                }
+                FloatingMenuDivider()
+                FloatingMenuRow("Local", Icons.Rounded.Smartphone, iconFirst = true) {
+                    onDismiss()
+                    onFromDeviceClick()
                 }
             }
 
             FloatingActionButton(
                 onClick = onDismiss,
                 shape = CircleShape,
-                containerColor = Color(0xFF1DB954),
+                containerColor = FvkColors.Accent,
                 contentColor = Color.Black,
                 modifier = Modifier.offset {
                     IntOffset(fabOffset.x.roundToInt(), fabOffset.y.roundToInt())
@@ -613,7 +473,6 @@ fun SortMenuOverlay(
                 onClick = onDismiss
             )
     ) {
-        // Точно на координатах иконки 24.dp, а кружок 40.dp центрируется поверх неё
         Box(
             modifier = Modifier
                 .offset {
@@ -635,35 +494,30 @@ fun SortMenuOverlay(
             Icon(
                 imageVector = Icons.Rounded.SwapVert,
                 contentDescription = "Sort tracks",
-                tint = Color.White,
+                tint = FvkColors.TextPrimary,
                 modifier = Modifier.size(24.dp)
             )
         }
 
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = Color(0xFF252525),
-            shadowElevation = 12.dp,
+        FloatingMenuCard(
             modifier = Modifier
                 .offset { IntOffset(menuX, menuTopPx) }
                 .graphicsLayer { alpha = overlayAlpha }
                 .width(menuWidthDp)
         ) {
-            Column {
-                SortMenuRow(
-                    text = "By date",
-                    selected = selectedOption == SortOption.DATE,
-                    isAscending = isAscending,
-                    onClick = { onSelectOption(SortOption.DATE) }
-                )
-                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-                SortMenuRow(
-                    text = "By name",
-                    selected = selectedOption == SortOption.NAME,
-                    isAscending = isAscending,
-                    onClick = { onSelectOption(SortOption.NAME) }
-                )
-            }
+            SortMenuRow(
+                text = "By date",
+                selected = selectedOption == SortOption.DATE,
+                isAscending = isAscending,
+                onClick = { onSelectOption(SortOption.DATE) }
+            )
+            FloatingMenuDivider()
+            SortMenuRow(
+                text = "By name",
+                selected = selectedOption == SortOption.NAME,
+                isAscending = isAscending,
+                onClick = { onSelectOption(SortOption.NAME) }
+            )
         }
     }
 }
@@ -685,7 +539,7 @@ private fun SortMenuRow(
     ) {
         Text(
             text = text,
-            color = Color.White,
+            color = FvkColors.TextPrimary,
             fontSize = 15.sp
         )
         if (selected) {
@@ -696,13 +550,13 @@ private fun SortMenuRow(
                 Icon(
                     imageVector = Icons.Rounded.Check,
                     contentDescription = "Selected",
-                    tint = Color(0xFF9E9E9E),
+                    tint = FvkColors.TextMuted,
                     modifier = Modifier.size(17.dp)
                 )
                 Icon(
                     imageVector = if (isAscending) Icons.Rounded.ArrowUpward else Icons.Rounded.ArrowDownward,
                     contentDescription = if (isAscending) "Ascending" else "Descending",
-                    tint = Color(0xFF9E9E9E),
+                    tint = FvkColors.TextMuted,
                     modifier = Modifier.size(15.dp)
                 )
             }

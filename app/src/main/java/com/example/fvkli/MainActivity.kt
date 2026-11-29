@@ -1,11 +1,15 @@
 package com.example.fvkli
 
 import android.Manifest
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -32,17 +36,23 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.Shortcut
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.CircularProgressIndicator
@@ -72,58 +82,43 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.fvkli.data.AudioDownloader
+import com.example.fvkli.data.PlaylistStorage
+import com.example.fvkli.models.Playlist
 import com.example.fvkli.models.Track
 import com.example.fvkli.player.AudioPlayer
 import com.example.fvkli.service.DownloadService
-import com.example.fvkli.ui.theme.components.AddLinkDialog
-import com.example.fvkli.ui.theme.components.AddSourceMenuOverlay
-import com.example.fvkli.ui.theme.components.DeleteTrackDialog
-import com.example.fvkli.ui.theme.components.EditTrackDialog
-import com.example.fvkli.ui.theme.components.MiniPlayer
-import com.example.fvkli.ui.theme.components.SortMenuOverlay
-import com.example.fvkli.ui.theme.components.SortOption
-import com.example.fvkli.ui.theme.components.TrackAnchor
-import com.example.fvkli.ui.theme.components.TrackContextMenuOverlay
-import com.example.fvkli.ui.theme.components.TrackItem
-import com.example.fvkli.ui.theme.screens.PlayerScreen
+import com.example.fvkli.ui.components.AddLinkDialog
+import com.example.fvkli.ui.components.AddSourceMenuOverlay
+import com.example.fvkli.ui.components.CreateOrEditPlaylistDialog
+import com.example.fvkli.ui.components.common.DarkDialog
+import com.example.fvkli.ui.components.DeletePlaylistsDialog
+import com.example.fvkli.ui.components.DeleteSelectedTracksDialog
+import com.example.fvkli.ui.components.DeleteTrackDialog
+import com.example.fvkli.ui.components.DisbandPlaylistDialog
+import com.example.fvkli.ui.components.EditTrackDialog
+import com.example.fvkli.ui.components.MiniPlayer
+import com.example.fvkli.ui.components.PlaylistAnchor
+import com.example.fvkli.ui.components.PlaylistContextMenuOverlay
+import com.example.fvkli.ui.components.PlaylistExpandedGridOverlay
+import com.example.fvkli.ui.components.PlaylistPickerDialog
+import com.example.fvkli.ui.components.PlaylistShelf
+import com.example.fvkli.ui.components.PlaylistShelfAnchor
+import com.example.fvkli.ui.components.SortMenuOverlay
+import com.example.fvkli.ui.components.SortOption
+import com.example.fvkli.ui.components.TrackAnchor
+import com.example.fvkli.ui.components.TrackContextMenuOverlay
+import com.example.fvkli.ui.components.TrackItem
+import com.example.fvkli.ui.screens.PlayerScreen
+import com.example.fvkli.ui.screens.SettingsScreen
 import kotlinx.coroutines.launch
-import android.content.Context
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.Crossfade
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.ui.draw.clip
-import com.example.fvkli.ui.theme.components.DeleteSelectedTracksDialog
-import android.content.Intent
-import androidx.compose.material.icons.automirrored.rounded.Shortcut
-import androidx.compose.material.icons.rounded.Settings
-import com.example.fvkli.ui.theme.screens.SettingsScreen
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.DriveFileMove
-import androidx.compose.ui.text.style.TextOverflow
-import com.example.fvkli.data.PlaylistStorage
-import com.example.fvkli.models.Playlist
-import com.example.fvkli.ui.theme.components.CreateOrEditPlaylistDialog
-import com.example.fvkli.ui.theme.components.DeletePlaylistsDialog
-import com.example.fvkli.ui.theme.components.DisbandPlaylistDialog
-import com.example.fvkli.ui.theme.components.PlaylistAnchor
-import com.example.fvkli.ui.theme.components.PlaylistContextMenuOverlay
-import com.example.fvkli.ui.theme.components.PlaylistExpandedGridOverlay
-import com.example.fvkli.ui.theme.components.PlaylistPickerDialog
-import com.example.fvkli.ui.theme.components.PlaylistShelf
-import com.example.fvkli.ui.theme.components.DarkDialog
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import android.net.Uri
-import com.example.fvkli.ui.theme.components.PlaylistShelfAnchor
+import com.example.fvkli.ui.theme.FvkLITheme
+
+
 class MainActivity : ComponentActivity() {
     private var sharedUrlEvent by mutableStateOf<Pair<String, Long>?>(null)
 
@@ -134,7 +129,9 @@ class MainActivity : ComponentActivity() {
             handleShareIntent(intent)
         }
         setContent {
-            SimpleWindowScreen(sharedUrlEvent = sharedUrlEvent)
+            FvkLITheme {
+                com.example.fvkli.SimpleWindowScreen(sharedUrlEvent = sharedUrlEvent)
+            }
         }
     }
 

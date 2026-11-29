@@ -1,5 +1,6 @@
-package com.example.fvkli.ui.theme.screens
+package com.example.fvkli.ui.screens
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -33,21 +34,22 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistRemove
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -66,10 +68,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -78,17 +82,17 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.fvkli.R
 import com.example.fvkli.models.Track
 import com.example.fvkli.player.AudioPlayer
+import com.example.fvkli.ui.components.common.FloatingMenuCard
+import com.example.fvkli.ui.components.common.FloatingMenuDivider
+import com.example.fvkli.ui.components.common.FloatingMenuRow
+import com.example.fvkli.ui.theme.FvkColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
-import androidx.compose.ui.platform.LocalContext
-import coil.request.ImageRequest
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.DriveFileMove
-import androidx.compose.material.icons.rounded.PlaylistRemove
 
 @Composable
 fun PlayerScreen(
@@ -153,8 +157,8 @@ fun PlayerScreen(
 
     val p = expandProgress.value.coerceIn(0f, 1f)
     val sheetCornerRadius = 20.dp * (1f - p)
-    val sheetAlpha = (p / 0.35f).coerceIn(0f, 1f)
-    val innerScale = 0.92f + 0.08f * p
+    val isAnimating = p < 0.995f
+    val innerScale = 0.94f + 0.06f * p
 
     val offsetX = remember { Animatable(0f) }
     val swipeThresholdPx = with(density) { 96.dp.toPx() }
@@ -198,7 +202,9 @@ fun PlayerScreen(
         positionMs.toFloat().coerceIn(0f, safeDuration)
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val maxTravelPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -210,9 +216,14 @@ fun PlayerScreen(
                 .fillMaxSize()
                 .graphicsLayer {
                     translationY = (1f - p) * maxTravelPx
-                    alpha = sheetAlpha
+                    if (isAnimating) {
+                        shape = RoundedCornerShape(sheetCornerRadius)
+                        clip = true
+                    } else {
+                        shape = RectangleShape
+                        clip = false
+                    }
                 }
-                .clip(RoundedCornerShape(topStart = sheetCornerRadius, topEnd = sheetCornerRadius))
                 .background(Color(0xFF121212))
                 .pointerInput(Unit) {}
                 .pointerInput(maxTravelPx) {
@@ -243,13 +254,15 @@ fun PlayerScreen(
                     )
                 }
         ) {
+            val supportsBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
             Crossfade(
                 targetState = activeTrack.coverFile,
                 animationSpec = tween(durationMillis = 800),
                 label = "bgCrossfade",
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = bgEntryAlpha.value }
+                    .graphicsLayer { alpha = if (supportsBlur) bgEntryAlpha.value else bgEntryAlpha.value * 0.28f }
             ) { cover ->
                 if (cover != null) {
                     AsyncImage(
@@ -258,11 +271,18 @@ fun PlayerScreen(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = 1.35f
-                                scaleY = 1.35f
-                            }
-                            .blur(55.dp)
+                            .then(
+                                if (supportsBlur) {
+                                    Modifier
+                                        .graphicsLayer {
+                                            scaleX = 1.35f
+                                            scaleY = 1.35f
+                                        }
+                                        .blur(55.dp)
+                                } else {
+                                    Modifier
+                                }
+                            )
                     )
                 }
             }
@@ -272,11 +292,19 @@ fun PlayerScreen(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(
-                                Color(0xFF1E1E1E).copy(alpha = 0.62f),
-                                Color(0xFF121212).copy(alpha = 0.86f),
-                                Color(0xFF0C0C0C)
-                            )
+                            colors = if (supportsBlur) {
+                                listOf(
+                                    Color(0xFF1E1E1E).copy(alpha = 0.62f),
+                                    Color(0xFF121212).copy(alpha = 0.86f),
+                                    Color(0xFF0C0C0C)
+                                )
+                            } else {
+                                listOf(
+                                    Color(0xFF1A1A1A).copy(alpha = 0.72f),
+                                    Color(0xFF121212).copy(alpha = 0.92f),
+                                    Color(0xFF0C0C0C)
+                                )
+                            }
                         )
                     )
             )
@@ -555,102 +583,36 @@ fun PlayerScreen(
                         )
                 ) {
                     val inPlaylist = activeTrack.playlistId != null
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color(0xFF252525),
-                        shadowElevation = 12.dp,
+                    FloatingMenuCard(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .systemBarsPadding()
                             .padding(top = 52.dp, end = 16.dp)
                             .width(210.dp)
                     ) {
-                        Column {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        showMoreMenu = false
-                                        onAddOrMoveToPlaylist(activeTrack)
-                                    }
-                                    .padding(horizontal = 16.dp, vertical = 13.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = if (inPlaylist) "Move to playlist" else "Add to playlist",
-                                    color = Color.White,
-                                    fontSize = 15.sp
-                                )
-                                Icon(
-                                    imageVector = if (inPlaylist) Icons.Rounded.DriveFileMove else Icons.AutoMirrored.Rounded.PlaylistAdd,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(19.dp)
-                                )
+                        FloatingMenuRow(
+                            text = if (inPlaylist) "Move to playlist" else "Add to playlist",
+                            icon = if (inPlaylist) Icons.Rounded.DriveFileMove else Icons.AutoMirrored.Rounded.PlaylistAdd
+                        ) {
+                            showMoreMenu = false
+                            onAddOrMoveToPlaylist(activeTrack)
+                        }
+                        if (inPlaylist) {
+                            FloatingMenuDivider()
+                            FloatingMenuRow("Remove from playlist", Icons.Rounded.PlaylistRemove) {
+                                showMoreMenu = false
+                                onRemoveFromPlaylist(activeTrack)
                             }
-                            if (inPlaylist) {
-                                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            showMoreMenu = false
-                                            onRemoveFromPlaylist(activeTrack)
-                                        }
-                                        .padding(horizontal = 16.dp, vertical = 13.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text("Remove from playlist", color = Color.White, fontSize = 15.sp)
-                                    Icon(
-                                        imageVector = Icons.Rounded.PlaylistRemove,
-                                        contentDescription = "Remove from playlist",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-                            }
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        showMoreMenu = false
-                                        onEdit(activeTrack)
-                                    }
-                                    .padding(horizontal = 16.dp, vertical = 13.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("Edit", color = Color.White, fontSize = 15.sp)
-                                Icon(
-                                    imageVector = Icons.Filled.Edit,
-                                    contentDescription = "Edit",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        showMoreMenu = false
-                                        onDelete(activeTrack)
-                                    }
-                                    .padding(horizontal = 16.dp, vertical = 13.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("Delete", color = Color(0xFFFF5252), fontSize = 15.sp)
-                                Icon(
-                                    imageVector = Icons.Filled.Delete,
-                                    contentDescription = "Delete",
-                                    tint = Color(0xFFFF5252),
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
+                        }
+                        FloatingMenuDivider()
+                        FloatingMenuRow("Edit", Icons.Filled.Edit) {
+                            showMoreMenu = false
+                            onEdit(activeTrack)
+                        }
+                        FloatingMenuDivider()
+                        FloatingMenuRow("Delete", Icons.Filled.Delete, FvkColors.Danger) {
+                            showMoreMenu = false
+                            onDelete(activeTrack)
                         }
                     }
                 }

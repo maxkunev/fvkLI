@@ -1,27 +1,37 @@
-package com.example.fvkli.ui.theme.components
+package com.example.fvkli.ui.components
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateIntOffsetAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,50 +41,53 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Shortcut
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CheckCircleOutline
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -91,40 +104,16 @@ import coil.compose.AsyncImage
 import com.example.fvkli.data.PlaylistStorage
 import com.example.fvkli.models.Playlist
 import com.example.fvkli.models.Track
+import com.example.fvkli.ui.components.common.CoverPicker
+import com.example.fvkli.ui.components.common.DarkDialog
+import com.example.fvkli.ui.components.common.FloatingMenuCard
+import com.example.fvkli.ui.components.common.FloatingMenuDivider
+import com.example.fvkli.ui.components.common.FloatingMenuRow
+import com.example.fvkli.ui.theme.FvkColors
+import com.example.fvkli.ui.theme.fvkOutlinedTextFieldColors
 import java.io.File
 import kotlin.math.roundToInt
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.zIndex
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.animation.core.animateIntOffsetAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.runtime.key
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.foundation.Canvas
-import androidx.compose.ui.graphics.Path
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.statusBars
+
 data class PlaylistAnchor(
     val x: Float = 0f,
     val y: Float = 0f,
@@ -1040,39 +1029,34 @@ fun PlaylistContextMenuOverlay(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color(0xFF252525),
-                        shadowElevation = 12.dp,
+                    FloatingMenuCard(
                         modifier = Modifier
                             .offset { IntOffset(menuOffsetX, 0) }
                             .width(menuWidthDp)
                     ) {
-                        Column {
-                            PlaylistMenuRow("Select", Icons.Rounded.CheckCircleOutline) {
-                                onDismiss()
-                                onSelect(selected)
-                            }
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-                            PlaylistMenuRow("Edit", Icons.Filled.Edit) {
-                                onDismiss()
-                                onEdit(selected)
-                            }
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-                            PlaylistMenuRow("Disband", Icons.Rounded.Unarchive) {
-                                onDismiss()
-                                onDisband(selected)
-                            }
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-                            PlaylistMenuRow("Share", Icons.AutoMirrored.Rounded.Shortcut) {
-                                onDismiss()
-                                onShare(selected)
-                            }
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-                            PlaylistMenuRow("Delete", Icons.Filled.Delete, Color(0xFFFF5252)) {
-                                onDismiss()
-                                onDelete(selected)
-                            }
+                        FloatingMenuRow("Select", Icons.Rounded.CheckCircleOutline) {
+                            onDismiss()
+                            onSelect(selected)
+                        }
+                        FloatingMenuDivider()
+                        FloatingMenuRow("Edit", Icons.Filled.Edit) {
+                            onDismiss()
+                            onEdit(selected)
+                        }
+                        FloatingMenuDivider()
+                        FloatingMenuRow("Disband", Icons.Rounded.Unarchive) {
+                            onDismiss()
+                            onDisband(selected)
+                        }
+                        FloatingMenuDivider()
+                        FloatingMenuRow("Share", Icons.AutoMirrored.Rounded.Shortcut) {
+                            onDismiss()
+                            onShare(selected)
+                        }
+                        FloatingMenuDivider()
+                        FloatingMenuRow("Delete", Icons.Filled.Delete, FvkColors.Danger) {
+                            onDismiss()
+                            onDelete(selected)
                         }
                     }
                 }
@@ -1081,29 +1065,7 @@ fun PlaylistContextMenuOverlay(
     }
 }
 
-@Composable
-private fun PlaylistMenuRow(
-    text: String,
-    icon: ImageVector,
-    color: Color = Color.White,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 13.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(text, color = color, fontSize = 15.sp)
-        Icon(icon, contentDescription = text, tint = color, modifier = Modifier.size(19.dp))
-    }
-}
 
-/**
- * Диалог выбора существующего плейлиста или создания нового для добавления/переноса треков.
- */
 @Composable
 fun PlaylistPickerDialog(
     visible: Boolean,
@@ -1256,19 +1218,7 @@ fun CreateOrEditPlaylistDialog(
     val showingAuto = !showingCustom && !coverRemoved && hasTrackCovers
     val hasVisibleCover = showingCustom || showingAuto
 
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedTextColor = Color.White,
-        unfocusedTextColor = Color.White,
-        errorTextColor = Color.White,
-        cursorColor = Color(0xFF1DB954),
-        errorCursorColor = Color(0xFFFF5252),
-        focusedBorderColor = Color(0xFF1DB954),
-        unfocusedBorderColor = Color(0xFF444444),
-        errorBorderColor = Color(0xFFFF5252),
-        focusedLabelColor = Color(0xFF1DB954),
-        unfocusedLabelColor = Color(0xFFB3B3B3),
-        errorLabelColor = Color(0xFFFF5252)
-    )
+    val fieldColors = fvkOutlinedTextFieldColors()
 
     DarkDialog(
         onDismissRequest = onDismiss,
@@ -1284,14 +1234,18 @@ fun CreateOrEditPlaylistDialog(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(96.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFF282828))
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
-                    .clickable { imagePicker.launch("image/*") },
-                contentAlignment = Alignment.Center
+            CoverPicker(
+                onPickClick = { imagePicker.launch("image/*") },
+                actionText = when {
+                    hasVisibleCover -> "Remove cover"
+                    hasTrackCovers -> "Use auto cover"
+                    else -> null
+                },
+                onActionClick = {
+                    pickedCoverUri = null
+                    coverRemoved = hasVisibleCover
+                    clearedExistingCustom = true
+                }
             ) {
                 when {
                     pickedCoverUri != null -> {
@@ -1325,59 +1279,10 @@ fun CreateOrEditPlaylistDialog(
                         Icon(
                             imageVector = Icons.Rounded.QueueMusic,
                             contentDescription = "Pick cover",
-                            tint = Color(0xFF9E9E9E),
+                            tint = FvkColors.TextMuted,
                             modifier = Modifier.size(34.dp)
                         )
                     }
-                }
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(5.dp)
-                        .size(26.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.72f))
-                        .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Edit,
-                        contentDescription = "Change cover",
-                        tint = Color.White,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            }
-
-            if (hasVisibleCover) {
-                TextButton(
-                    onClick = {
-                        pickedCoverUri = null
-                        coverRemoved = true
-                        clearedExistingCustom = true
-                    },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                ) {
-                    Text(
-                        text = "Remove cover",
-                        color = Color(0xFFB3B3B3),
-                        fontSize = 12.sp
-                    )
-                }
-            } else if (hasTrackCovers) {
-                TextButton(
-                    onClick = {
-                        pickedCoverUri = null
-                        coverRemoved = false
-                        clearedExistingCustom = true
-                    },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                ) {
-                    Text(
-                        text = "Use auto cover",
-                        color = Color(0xFFB3B3B3),
-                        fontSize = 12.sp
-                    )
                 }
             }
 

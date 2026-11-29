@@ -1,4 +1,4 @@
-package com.example.fvkli.ui.theme.components
+package com.example.fvkli.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -12,17 +12,13 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -37,18 +33,15 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -58,8 +51,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import kotlin.math.roundToInt
 import com.example.fvkli.models.Playlist
+import com.example.fvkli.ui.components.common.CurvedTab
+import com.example.fvkli.ui.theme.FvkColors
+import com.example.fvkli.ui.theme.fvkOutlinedTextFieldColors
+import kotlin.math.roundToInt
+
 @Composable
 fun AddLinkDialog(
     url: String,
@@ -76,25 +73,15 @@ fun AddLinkDialog(
     onSelectPlaylistId: (String?) -> Unit = {},
 ) {
     val clipboardManager = LocalClipboardManager.current
-    val dialogBgColor = Color(0xFF1E1E1E)
-
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedTextColor = Color.White,
-        unfocusedTextColor = Color.White,
-        disabledTextColor = Color.White.copy(alpha = 0.5f),
-        cursorColor = Color(0xFF1DB954),
-        focusedBorderColor = Color(0xFF1DB954),
-        unfocusedBorderColor = Color(0xFF444444),
-        disabledBorderColor = Color(0xFF333333)
-    )
+    val dialogBgColor = FvkColors.Surface
 
     val displayStatus = statusText.ifBlank { "Waiting" }
     val statusColor = when {
-        statusText.isBlank() -> Color(0xFF777777)
-        statusText.startsWith("Error", ignoreCase = true) -> Color(0xFFFF5252)
+        statusText.isBlank() -> FvkColors.TextHint
+        statusText.startsWith("Error", ignoreCase = true) -> FvkColors.Danger
         statusText.startsWith("Ready", ignoreCase = true) ||
-                statusText.startsWith("Added", ignoreCase = true) -> Color(0xFF1DB954)
-        else -> Color(0xFFB3B3B3)
+                statusText.startsWith("Added", ignoreCase = true) -> FvkColors.Accent
+        else -> FvkColors.TextSecondary
     }
 
     Dialog(
@@ -107,7 +94,6 @@ fun AddLinkDialog(
                 .padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.End
         ) {
-            // Выступающий язычок со стрелкой вниз появляется только во время скачивания
             AnimatedVisibility(
                 visible = isLoading,
                 enter = fadeIn(tween(200)) + expandVertically(
@@ -119,9 +105,14 @@ fun AddLinkDialog(
                     animationSpec = tween(180)
                 )
             ) {
-                MinimizeTab(
-                    color = dialogBgColor,
+                CurvedTab(
+                    icon = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = "Minimize",
+                    backgroundColor = dialogBgColor,
                     onClick = onMinimize,
+                    width = 56.dp,
+                    height = 26.dp,
+                    iconSize = 22.dp,
                     modifier = Modifier
                         .padding(end = 22.dp)
                         .offset(y = 1.dp)
@@ -141,7 +132,7 @@ fun AddLinkDialog(
                 ) {
                     Text(
                         text = "Add from link",
-                        color = Color.White,
+                        color = FvkColors.TextPrimary,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -155,7 +146,7 @@ fun AddLinkDialog(
                         placeholder = {
                             Text(
                                 text = "YouTube or TikTok link",
-                                color = Color(0xFF777777),
+                                color = FvkColors.TextHint,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -167,7 +158,7 @@ fun AddLinkDialog(
                                         Icon(
                                             imageVector = Icons.Rounded.Close,
                                             contentDescription = "Clear",
-                                            tint = Color(0xFF9E9E9E),
+                                            tint = FvkColors.TextMuted,
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
@@ -182,7 +173,7 @@ fun AddLinkDialog(
                                         Icon(
                                             imageVector = Icons.Rounded.ContentPaste,
                                             contentDescription = "Paste",
-                                            tint = Color(0xFF9E9E9E),
+                                            tint = FvkColors.TextMuted,
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
@@ -191,7 +182,7 @@ fun AddLinkDialog(
                         },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
-                        colors = fieldColors,
+                        colors = fvkOutlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
 
@@ -204,6 +195,7 @@ fun AddLinkDialog(
                             onSelect = onSelectPlaylistId
                         )
                     }
+
                     Spacer(modifier = Modifier.height(14.dp))
 
                     Row(
@@ -224,7 +216,7 @@ fun AddLinkDialog(
                         if (isLoading && progress != null) {
                             Text(
                                 text = "${(progress * 100).toInt()}%",
-                                color = Color(0xFFB3B3B3),
+                                color = FvkColors.TextSecondary,
                                 fontSize = 12.sp
                             )
                         }
@@ -249,7 +241,7 @@ fun AddLinkDialog(
                         ) {
                             Text(
                                 text = "Cancel",
-                                color = if (isLoading) Color(0xFFFF5252) else Color(0xFFB3B3B3)
+                                color = if (isLoading) FvkColors.Danger else FvkColors.TextSecondary
                             )
                         }
 
@@ -262,7 +254,7 @@ fun AddLinkDialog(
                         ) {
                             Text(
                                 text = "Download",
-                                color = if (downloadEnabled) Color(0xFF1DB954) else Color.Gray,
+                                color = if (downloadEnabled) FvkColors.Accent else Color.Gray,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
@@ -270,66 +262,6 @@ fun AddLinkDialog(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun MinimizeTab(
-    color: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier = modifier
-            .width(56.dp)
-            .height(26.dp)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val flare = 8.dp.toPx()
-            val topRadius = 10.dp.toPx()
-
-            val path = Path().apply {
-                moveTo(0f, h)
-                cubicTo(
-                    flare * 0.65f, h,
-                    flare, h - flare * 0.35f,
-                    flare + 2.dp.toPx(), topRadius
-                )
-                quadraticTo(
-                    flare + 3.dp.toPx(), 0f,
-                    flare + 3.dp.toPx() + topRadius, 0f
-                )
-                lineTo(w - flare - 3.dp.toPx() - topRadius, 0f)
-                quadraticTo(
-                    w - flare - 3.dp.toPx(), 0f,
-                    w - flare - 2.dp.toPx(), topRadius
-                )
-                cubicTo(
-                    w - flare, h - flare * 0.35f,
-                    w - flare * 0.65f, h,
-                    w, h
-                )
-                close()
-            }
-            drawPath(path = path, color = color)
-        }
-
-        Icon(
-            imageVector = Icons.Rounded.KeyboardArrowDown,
-            contentDescription = "Minimize",
-            tint = Color(0xFFB3B3B3),
-            modifier = Modifier
-                .padding(top = 2.dp)
-                .size(22.dp)
-        )
     }
 }
 
@@ -399,7 +331,7 @@ private fun BlockProgressBar(
                     .width(fillWidthDp)
                     .height(trackHeight)
                     .clip(trackShape)
-                    .background(Color(0xFF1DB954).copy(alpha = activeAlpha))
+                    .background(FvkColors.Accent.copy(alpha = activeAlpha))
             )
 
             Box(
@@ -408,7 +340,7 @@ private fun BlockProgressBar(
                     .width(blockWidthDp)
                     .height(18.dp)
                     .clip(RoundedCornerShape(3.dp))
-                    .background(Color.White.copy(alpha = blockAlpha))
+                    .background(FvkColors.TextPrimary.copy(alpha = blockAlpha))
             )
         }
     }
