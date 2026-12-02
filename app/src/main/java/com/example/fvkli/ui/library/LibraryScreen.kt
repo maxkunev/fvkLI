@@ -122,7 +122,11 @@ fun LibraryScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             LazyVerticalGrid(
-                columns = GridCells.Fixed(if (uiState.isGridView) 2 else 1),
+                columns = if (uiState.isGridView) {
+                    GridCells.Adaptive(minSize = 156.dp)
+                } else {
+                    GridCells.Fixed(1)
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),

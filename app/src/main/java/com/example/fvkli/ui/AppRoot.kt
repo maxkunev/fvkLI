@@ -23,18 +23,18 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.fvkli.core.util.ShareHelper
 import com.example.fvkli.player.AudioPlayer
-import com.example.fvkli.ui.components.AddSourceMenuOverlay
+import com.example.fvkli.ui.library.AddSourceMenuOverlay
 import com.example.fvkli.ui.components.MiniPlayer
 import com.example.fvkli.ui.library.playlist.PlaylistContextMenuOverlay
 import com.example.fvkli.ui.library.playlist.PlaylistExpandedGridOverlay
-import com.example.fvkli.ui.components.SortMenuOverlay
-import com.example.fvkli.ui.components.TrackContextMenuOverlay
+import com.example.fvkli.ui.library.SortMenuOverlay
+import com.example.fvkli.ui.library.TrackContextMenuOverlay
 import com.example.fvkli.ui.library.LibraryDialogsHost
 import com.example.fvkli.ui.library.LibraryEvent
 import com.example.fvkli.ui.library.LibraryScreen
 import com.example.fvkli.ui.library.LibraryViewModel
-import com.example.fvkli.ui.screens.PlayerScreen
-import com.example.fvkli.ui.screens.SettingsScreen
+import com.example.fvkli.ui.player.PlayerScreen
+import com.example.fvkli.ui.settings.SettingsScreen
 import kotlinx.coroutines.launch
 
 @Composable

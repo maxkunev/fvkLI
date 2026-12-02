@@ -57,6 +57,9 @@ import com.example.fvkli.ui.theme.FvkColors
 import com.example.fvkli.ui.theme.fvkOutlinedTextFieldColors
 import kotlin.math.roundToInt
 import com.example.fvkli.ui.library.playlist.PlaylistDestinationSelector
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+
 
 @Composable
 fun AddLinkDialog(
@@ -92,7 +95,8 @@ fun AddLinkDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp),
+                .padding(horizontal = 24.dp)
+                .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.End
         ) {
             AnimatedVisibility(

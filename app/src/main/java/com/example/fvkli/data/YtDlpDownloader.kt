@@ -84,8 +84,12 @@ object YtDlpDownloader {
         }
         if (!isUpdated) {
             onStatus("Updating yt-dlp, pls wait...")
-            val status = YoutubeDL.getInstance().updateYoutubeDL(appContext)
-            Log.d("YtDlpDownloader", "Update status: $status")
+            runCatching {
+                val status = YoutubeDL.getInstance().updateYoutubeDL(appContext)
+                Log.d("YtDlpDownloader", "Update status: $status")
+            }.onFailure { err ->
+                Log.w("YtDlpDownloader", "yt-dlp update skipped: ${err.message}")
+            }
             isUpdated = true
         }
     }

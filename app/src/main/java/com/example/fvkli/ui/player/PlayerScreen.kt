@@ -1,4 +1,4 @@
-package com.example.fvkli.ui.screens
+package com.example.fvkli.ui.player
 
 import android.os.Build
 import androidx.activity.compose.BackHandler
@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -72,7 +74,6 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -84,6 +85,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.fvkli.R
+import com.example.fvkli.core.util.TimeUtils
 import com.example.fvkli.models.Track
 import com.example.fvkli.player.AudioPlayer
 import com.example.fvkli.ui.components.common.FloatingMenuCard
@@ -151,10 +153,6 @@ fun PlayerScreen(
         BackHandler(onBack = ::triggerClose)
     }
 
-    val screenHeightPx = with(density) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
-    val miniPlayerHeightPx = with(density) { 78.dp.toPx() }
-    val maxTravelPx = (screenHeightPx - miniPlayerHeightPx).coerceAtLeast(1f)
-
     val p = expandProgress.value.coerceIn(0f, 1f)
     val sheetCornerRadius = 20.dp * (1f - p)
     val isAnimating = p < 0.995f
@@ -185,7 +183,17 @@ fun PlayerScreen(
     var isDragging by remember { mutableStateOf(false) }
     var dragPosition by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(activeTrack.id, isPlaying) {
+    // Одноразовая синхронизация при открытии или смене трека (даже на паузе)
+    LaunchedEffect(visible, activeTrack.id) {
+        if (visible && !isDragging) {
+            positionMs = AudioPlayer.getCurrentPosition()
+            durationMs = AudioPlayer.getDuration()
+        }
+    }
+
+    // Периодический опрос только во время реального воспроизведения и видимого экрана
+    LaunchedEffect(visible, activeTrack.id, isPlaying) {
+        if (!visible || !isPlaying) return@LaunchedEffect
         while (true) {
             if (!isDragging) {
                 positionMs = AudioPlayer.getCurrentPosition()
@@ -204,6 +212,8 @@ fun PlayerScreen(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val maxTravelPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+        val compactHeight = maxHeight < 640.dp
+        val maxCoverByHeight = (maxHeight * if (compactHeight) 0.36f else 0.44f).coerceIn(120.dp, 380.dp)
 
         Box(
             modifier = Modifier
@@ -224,7 +234,7 @@ fun PlayerScreen(
                         clip = false
                     }
                 }
-                .background(Color(0xFF121212))
+                .background(FvkColors.Background)
                 .pointerInput(Unit) {}
                 .pointerInput(maxTravelPx) {
                     detectVerticalDragGestures(
@@ -262,7 +272,9 @@ fun PlayerScreen(
                 label = "bgCrossfade",
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = if (supportsBlur) bgEntryAlpha.value else bgEntryAlpha.value * 0.28f }
+                    .graphicsLayer {
+                        alpha = if (supportsBlur) bgEntryAlpha.value else bgEntryAlpha.value * 0.28f
+                    }
             ) { cover ->
                 if (cover != null) {
                     AsyncImage(
@@ -294,14 +306,14 @@ fun PlayerScreen(
                         Brush.verticalGradient(
                             colors = if (supportsBlur) {
                                 listOf(
-                                    Color(0xFF1E1E1E).copy(alpha = 0.62f),
-                                    Color(0xFF121212).copy(alpha = 0.86f),
+                                    FvkColors.Surface.copy(alpha = 0.62f),
+                                    FvkColors.Background.copy(alpha = 0.86f),
                                     Color(0xFF0C0C0C)
                                 )
                             } else {
                                 listOf(
-                                    Color(0xFF1A1A1A).copy(alpha = 0.72f),
-                                    Color(0xFF121212).copy(alpha = 0.92f),
+                                    FvkColors.SurfaceDark.copy(alpha = 0.72f),
+                                    FvkColors.Background.copy(alpha = 0.92f),
                                     Color(0xFF0C0C0C)
                                 )
                             }
@@ -317,7 +329,7 @@ fun PlayerScreen(
                         scaleY = innerScale
                     }
                     .systemBarsPadding()
-                    .padding(vertical = 12.dp),
+                    .padding(vertical = if (compactHeight) 6.dp else 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(
@@ -335,7 +347,7 @@ fun PlayerScreen(
                         Icon(
                             imageVector = Icons.Rounded.KeyboardArrowDown,
                             contentDescription = "Close",
-                            tint = Color.White,
+                            tint = FvkColors.TextPrimary,
                             modifier = Modifier.size(32.dp)
                         )
                     }
@@ -348,7 +360,7 @@ fun PlayerScreen(
                             painter = painterResource(id = R.drawable.logo_li_no_bg),
                             contentDescription = "LI Logo",
                             contentScale = ContentScale.Fit,
-                            modifier = Modifier.height(36.dp)
+                            modifier = Modifier.height(if (compactHeight) 28.dp else 36.dp)
                         )
                     }
 
@@ -361,7 +373,7 @@ fun PlayerScreen(
                         Icon(
                             imageVector = Icons.Rounded.MoreVert,
                             contentDescription = "Track options",
-                            tint = Color.White,
+                            tint = FvkColors.TextPrimary,
                             modifier = Modifier.size(26.dp)
                         )
                     }
@@ -371,7 +383,7 @@ fun PlayerScreen(
 
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                     val sideCoverAlpha = if (p >= 0.995f && activeOffsetX != 0f) 1f else 0f
-                    val cardSize = maxWidth - 56.dp
+                    val cardSize = minOf((maxWidth - 56.dp).coerceAtLeast(120.dp), maxCoverByHeight)
                     val gap = 34.dp
                     val stepPx = with(density) { (cardSize + gap).toPx() }
 
@@ -424,8 +436,7 @@ fun PlayerScreen(
                                     modifier = Modifier
                                         .graphicsLayer { alpha = sideCoverAlpha }
                                         .size(cardSize)
-                                        .offset { IntOffset((-stepPx + activeOffsetX).roundToInt(), 0)
-                                        }
+                                        .offset { IntOffset((-stepPx + activeOffsetX).roundToInt(), 0) }
                                 )
                             }
                         }
@@ -440,7 +451,6 @@ fun PlayerScreen(
                         if (nextTrack != null) {
                             key("next_${nextTrack.id}") {
                                 CoverCard(
-
                                     track = nextTrack,
                                     modifier = Modifier
                                         .graphicsLayer { alpha = sideCoverAlpha }
@@ -452,7 +462,7 @@ fun PlayerScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(34.dp))
+                Spacer(modifier = Modifier.height(if (compactHeight) 14.dp else 34.dp))
 
                 Column(
                     modifier = Modifier
@@ -461,8 +471,8 @@ fun PlayerScreen(
                 ) {
                     Text(
                         text = activeTrack.title,
-                        color = Color.White,
-                        fontSize = 23.sp,
+                        color = FvkColors.TextPrimary,
+                        fontSize = if (compactHeight) 20.sp else 23.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -470,13 +480,13 @@ fun PlayerScreen(
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = activeTrack.artist,
-                        color = Color.White.copy(alpha = 0.65f),
-                        fontSize = 16.sp,
+                        color = FvkColors.TextPrimary.copy(alpha = 0.65f),
+                        fontSize = if (compactHeight) 14.sp else 16.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
 
-                    Spacer(modifier = Modifier.height(22.dp))
+                    Spacer(modifier = Modifier.height(if (compactHeight) 10.dp else 22.dp))
 
                     Slider(
                         value = sliderValue,
@@ -492,8 +502,8 @@ fun PlayerScreen(
                         valueRange = 0f..safeDuration,
                         modifier = Modifier.fillMaxWidth(),
                         colors = SliderDefaults.colors(
-                            thumbColor = Color.White,
-                            activeTrackColor = Color(0xFF1DB954),
+                            thumbColor = FvkColors.TextPrimary,
+                            activeTrackColor = FvkColors.Accent,
                             inactiveTrackColor = Color.White.copy(alpha = 0.2f)
                         )
                     )
@@ -503,18 +513,18 @@ fun PlayerScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = formatTime(sliderValue.toLong()),
-                            color = Color.White.copy(alpha = 0.55f),
+                            text = TimeUtils.formatDuration(sliderValue.toLong()),
+                            color = FvkColors.TextPrimary.copy(alpha = 0.55f),
                             fontSize = 12.sp
                         )
                         Text(
-                            text = formatTime(durationMs),
-                            color = Color.White.copy(alpha = 0.55f),
+                            text = TimeUtils.formatDuration(durationMs),
+                            color = FvkColors.TextPrimary.copy(alpha = 0.55f),
                             fontSize = 12.sp
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(22.dp))
+                    Spacer(modifier = Modifier.height(if (compactHeight) 10.dp else 22.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -528,7 +538,7 @@ fun PlayerScreen(
                             Icon(
                                 imageVector = Icons.Rounded.SkipPrevious,
                                 contentDescription = "Previous",
-                                tint = Color.White,
+                                tint = FvkColors.TextPrimary,
                                 modifier = Modifier.size(40.dp)
                             )
                         }
@@ -536,10 +546,10 @@ fun PlayerScreen(
                         IconButton(
                             onClick = onPlayPause,
                             modifier = Modifier
-                                .size(70.dp)
+                                .size(if (compactHeight) 62.dp else 70.dp)
                                 .shadow(12.dp, CircleShape)
                                 .clip(CircleShape)
-                                .background(Color.White)
+                                .background(FvkColors.TextPrimary)
                         ) {
                             Icon(
                                 imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
@@ -556,7 +566,7 @@ fun PlayerScreen(
                             Icon(
                                 imageVector = Icons.Rounded.SkipNext,
                                 contentDescription = "Next",
-                                tint = Color.White,
+                                tint = FvkColors.TextPrimary,
                                 modifier = Modifier.size(40.dp)
                             )
                         }
@@ -588,11 +598,16 @@ fun PlayerScreen(
                             .align(Alignment.TopEnd)
                             .systemBarsPadding()
                             .padding(top = 52.dp, end = 16.dp)
-                            .width(210.dp)
+                            .width(IntrinsicSize.Max)
+                            .widthIn(min = 200.dp)
                     ) {
                         FloatingMenuRow(
                             text = if (inPlaylist) "Move to playlist" else "Add to playlist",
-                            icon = if (inPlaylist) Icons.Rounded.DriveFileMove else Icons.AutoMirrored.Rounded.PlaylistAdd
+                            icon = if (inPlaylist) {
+                                Icons.Rounded.DriveFileMove
+                            } else {
+                                Icons.AutoMirrored.Rounded.PlaylistAdd
+                            }
                         ) {
                             showMoreMenu = false
                             onAddOrMoveToPlaylist(activeTrack)
@@ -639,8 +654,8 @@ private fun CoverCard(
         modifier = modifier
             .shadow(elevation = 20.dp, shape = cardShape)
             .clip(cardShape)
-            .background(Color(0xFF1E1E1E))
-            .border(1.dp, Color.White.copy(alpha = 0.08f), cardShape),
+            .background(FvkColors.Surface)
+            .border(1.dp, FvkColors.Divider, cardShape),
         contentAlignment = Alignment.Center
     ) {
         if (track.coverFile != null) {
@@ -659,11 +674,4 @@ private fun CoverCard(
             )
         }
     }
-}
-
-private fun formatTime(ms: Long): String {
-    val totalSeconds = (ms / 1000).coerceAtLeast(0)
-    val minutes = totalSeconds / 60
-    val seconds = totalSeconds % 60
-    return String.format("%02d:%02d", minutes, seconds)
 }

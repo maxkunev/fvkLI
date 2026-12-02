@@ -192,7 +192,8 @@ fun PlaylistExpandedGridOverlay(
                                 .verticalScroll(scrollState, enabled = pressedId == null)
                         ) {
                             val tileWidth = (maxWidth - hGap * 2) / 3f
-                            val tileHeight = tileWidth + 30.dp
+                            val labelAllowance = (30f * density.fontScale.coerceAtLeast(1f)).dp
+                            val tileHeight = tileWidth + labelAllowance
 
                             val tileWidthPx = with(density) { tileWidth.toPx() }
                             val tileHeightPx = with(density) { tileHeight.toPx() }

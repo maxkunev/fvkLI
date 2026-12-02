@@ -1,0 +1,268 @@
+package com.example.fvkli.ui.settings
+
+import android.app.Application
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.fvkli.data.LibraryBackupManager
+import com.example.fvkli.data.LibraryRepository
+import com.example.fvkli.data.YtDlpDownloader
+import com.example.fvkli.models.ExportPreview
+import com.example.fvkli.models.ExportPreviewPlaylist
+import com.example.fvkli.models.ImportPreview
+import com.example.fvkli.models.Playlist
+import com.example.fvkli.models.Track
+import com.example.fvkli.service.DownloadService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+enum class LegalDoc(val title: String, val body: String) {
+    PRIVACY(
+        title = "Privacy Policy",
+        body = "fvkLI does not collect, store, or transmit personal data, usage analytics, or telemetry.\n\n" +
+                "All downloaded audio files, cover art, and track metadata are stored locally on your device. " +
+                "Network requests are made only directly to the media URLs you provide."
+    ),
+    TERMS(
+        title = "Terms of Use",
+        body = "fvkLI is provided as a personal offline audio player and media utility.\n\n" +
+                "You are solely responsible for ensuring that you have the right to download and store any content, " +
+                "and for complying with copyright laws and the terms of service of the source platforms."
+    ),
+    LICENSES(
+        title = "Open Source Licenses",
+        body = "fvkLI is open-source software licensed under the GNU General Public License v3.0 (GPL-3.0).\n\n" +
+                "fvkLI uses the following open-source software:\n\n" +
+                "• yt-dlp — The Unlicense\n" +
+                "• FFmpeg — LGPL v2.1+ / GPL v2+\n" +
+                "• youtubedl-android — GPL v3.0\n" +
+                "• AndroidX Media3 (ExoPlayer) — Apache License 2.0\n" +
+                "• Jetpack Compose — Apache License 2.0\n" +
+                "• Coil — Apache License 2.0"
+    )
+}
+
+data class SettingsUiState(
+    val appVersion: String = "unknown",
+    val libraryBytes: Long = 0L,
+    val cacheBytes: Long = 0L,
+    val activeLegalDoc: LegalDoc? = null,
+    val exportPreview: ExportPreview? = null,
+    val importPreview: ImportPreview? = null
+)
+
+sealed interface SettingsEvent {
+    data class ShowToast(val message: String, val isLong: Boolean = false) : SettingsEvent
+    data class LaunchExportFileSaver(val suggestedFileName: String) : SettingsEvent
+    data class ShareBackupJson(val jsonContent: String) : SettingsEvent
+    data object ImportStarted : SettingsEvent
+}
+
+class SettingsViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val appContext = application.applicationContext
+    private var pendingExportJson: String? = null
+
+    private val _uiState = MutableStateFlow(
+        SettingsUiState(appVersion = resolveAppVersionLabel())
+    )
+    val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
+
+    private val _events = MutableSharedFlow<SettingsEvent>(extraBufferCapacity = 8)
+    val events: SharedFlow<SettingsEvent> = _events.asSharedFlow()
+
+    fun onScreenVisibilityChanged(visible: Boolean) {
+        if (visible) {
+            refreshCacheSize()
+        } else {
+            _uiState.update {
+                it.copy(
+                    activeLegalDoc = null,
+                    exportPreview = null,
+                    importPreview = null
+                )
+            }
+        }
+    }
+
+    fun refreshLibrarySize(tracks: List<Track>) {
+        viewModelScope.launch {
+            val bytes = LibraryRepository.calculateLibraryBytes(tracks)
+            _uiState.update { it.copy(libraryBytes = bytes) }
+        }
+    }
+
+    private fun refreshCacheSize() {
+        viewModelScope.launch {
+            val bytes = LibraryRepository.calculateCacheBytes(appContext)
+            _uiState.update { it.copy(cacheBytes = bytes) }
+        }
+    }
+
+    fun clearCache() {
+        viewModelScope.launch {
+            val remainingBytes = LibraryRepository.clearCache(appContext)
+            _uiState.update { it.copy(cacheBytes = remainingBytes) }
+            emitToast("Cache cleared")
+        }
+    }
+
+    fun openLegalDoc(doc: LegalDoc?) {
+        _uiState.update { it.copy(activeLegalDoc = doc) }
+    }
+
+    fun openExportDialog(playlists: List<Playlist>, tracks: List<Track>) {
+        viewModelScope.launch {
+            val preview = withContext(Dispatchers.Default) {
+                LibraryBackupManager.buildExportPreview(playlists, tracks)
+            }
+            _uiState.update { it.copy(exportPreview = preview) }
+        }
+    }
+
+    fun dismissExportDialog() {
+        _uiState.update { it.copy(exportPreview = null) }
+    }
+
+    fun saveExportToFile(
+        selectedPlaylists: List<ExportPreviewPlaylist>,
+        includeStandalone: Boolean
+    ) {
+        val standaloneTracks = _uiState.value.exportPreview?.standaloneExportable.orEmpty()
+        _uiState.update { it.copy(exportPreview = null) }
+        viewModelScope.launch {
+            val json = withContext(Dispatchers.Default) {
+                LibraryBackupManager.buildBackupJson(
+                    selectedPlaylists = selectedPlaylists,
+                    includeStandalone = includeStandalone,
+                    standaloneTracks = standaloneTracks
+                )
+            }
+            pendingExportJson = json
+            _events.tryEmit(
+                SettingsEvent.LaunchExportFileSaver(LibraryBackupManager.defaultBackupFileName())
+            )
+        }
+    }
+
+    fun onExportFileDestinationSelected(uri: Uri?) {
+        val json = pendingExportJson
+        pendingExportJson = null
+        if (uri == null || json == null) return
+
+        viewModelScope.launch {
+            val ok = LibraryBackupManager.writeBackupToUri(appContext, uri, json)
+            emitToast(if (ok) "Backup saved" else "Failed to save backup")
+        }
+    }
+
+    fun shareExport(
+        selectedPlaylists: List<ExportPreviewPlaylist>,
+        includeStandalone: Boolean
+    ) {
+        val standaloneTracks = _uiState.value.exportPreview?.standaloneExportable.orEmpty()
+        _uiState.update { it.copy(exportPreview = null) }
+        viewModelScope.launch {
+            val json = withContext(Dispatchers.Default) {
+                LibraryBackupManager.buildBackupJson(
+                    selectedPlaylists = selectedPlaylists,
+                    includeStandalone = includeStandalone,
+                    standaloneTracks = standaloneTracks
+                )
+            }
+            _events.tryEmit(SettingsEvent.ShareBackupJson(json))
+        }
+    }
+
+    fun canStartImport(): Boolean {
+        if (YtDlpDownloader.downloadState.value.isLoading) {
+            emitToast("Wait for current download to finish")
+            return false
+        }
+        return true
+    }
+
+    fun onImportFileSelected(uri: Uri?, playlists: List<Playlist>, tracks: List<Track>) {
+        if (uri == null) return
+        viewModelScope.launch {
+            LibraryBackupManager.parseImportJson(
+                context = appContext,
+                uri = uri,
+                existingPlaylists = playlists,
+                existingTracks = tracks
+            ).onSuccess { parsed ->
+                _uiState.update { it.copy(importPreview = parsed) }
+            }.onFailure { err ->
+                emitToast(err.message ?: "Invalid backup file", isLong = true)
+            }
+        }
+    }
+
+    fun dismissImportDialog() {
+        _uiState.update { it.copy(importPreview = null) }
+    }
+
+    fun confirmImport(
+        selectedPlaylistNames: Set<String>,
+        includeStandalone: Boolean
+    ) {
+        if (YtDlpDownloader.downloadState.value.isLoading) {
+            emitToast("A download is already in progress")
+            return
+        }
+        val preview = _uiState.value.importPreview ?: return
+        val queue = LibraryBackupManager.buildImportQueue(
+            preview = preview,
+            selectedPlaylistNames = selectedPlaylistNames,
+            includeStandalone = includeStandalone
+        )
+        _uiState.update { it.copy(importPreview = null) }
+        if (queue.isEmpty()) return
+
+        viewModelScope.launch {
+            val started = DownloadService.startImport(appContext, queue)
+            if (started) {
+                _events.tryEmit(SettingsEvent.ImportStarted)
+                emitToast("Importing ${queue.size} tracks...")
+            } else {
+                emitToast("Failed to start import")
+            }
+        }
+    }
+
+    private fun emitToast(message: String, isLong: Boolean = false) {
+        _events.tryEmit(SettingsEvent.ShowToast(message, isLong))
+    }
+
+    private fun resolveAppVersionLabel(): String {
+        return runCatching {
+            val packageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appContext.packageManager.getPackageInfo(
+                    appContext.packageName,
+                    PackageManager.PackageInfoFlags.of(0)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                appContext.packageManager.getPackageInfo(appContext.packageName, 0)
+            }
+            val versionName = packageInfo.versionName ?: "0.1.0"
+            val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                packageInfo.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                packageInfo.versionCode.toLong()
+            }
+            "v$versionName ($versionCode)"
+        }.getOrDefault("unknown")
+    }
+}

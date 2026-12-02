@@ -52,6 +52,9 @@ import com.example.fvkli.ui.components.common.CoverPicker
 import com.example.fvkli.ui.components.common.DarkDialog
 import com.example.fvkli.ui.theme.FvkColors
 import com.example.fvkli.ui.theme.fvkOutlinedTextFieldColors
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+
 
 @Composable
 fun PlaylistPickerDialog(
@@ -217,7 +220,9 @@ fun CreateOrEditPlaylistDialog(
         }
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {

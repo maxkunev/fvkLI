@@ -11,19 +11,24 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.fvkli.MainActivity
-import com.example.fvkli.data.YtDlpDownloader
 import com.example.fvkli.data.DownloadState
+import com.example.fvkli.data.YtDlpDownloader
+import com.example.fvkli.models.ImportTrackRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import com.example.fvkli.models.ImportTrackRequest
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 
 class DownloadService : Service() {
 
@@ -42,39 +47,51 @@ class DownloadService : Service() {
         when (intent?.action) {
             ACTION_CANCEL -> {
                 YtDlpDownloader.cancelDownload()
+                downloadJob?.cancel()
                 return START_NOT_STICKY
             }
+
             ACTION_START_IMPORT -> {
-                val items = pendingImportItems
-                pendingImportItems = emptyList()
-                if (items.isEmpty()) {
+                val queuePath = intent.getStringExtra(EXTRA_IMPORT_FILE_PATH)?.trim().orEmpty()
+                if (queuePath.isBlank()) {
                     if (!YtDlpDownloader.downloadState.value.isLoading) stopSelf()
                     return START_NOT_STICKY
                 }
                 if (downloadJob?.isActive == true) {
+                    runCatching { File(queuePath).delete() }
                     return START_NOT_STICKY
                 }
 
                 startForegroundWithNotification(
                     YtDlpDownloader.downloadState.value.copy(
                         isLoading = true,
-                        totalCount = items.size,
                         statusText = "Preparing import..."
                     )
                 )
                 observeDownloadState()
 
                 downloadJob = serviceScope.launch {
-                    val result = YtDlpDownloader.downloadImportBatch(this@DownloadService, items)
-                    observerJob?.cancel()
-                    ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                    try {
+                        val items = withContext(Dispatchers.IO) {
+                            readAndDeleteImportQueue(queuePath)
+                        }
+                        if (items.isEmpty()) return@launch
 
-                    result.onSuccess { summary ->
-                        showCompletionNotification(summary)
+                        val result = YtDlpDownloader.downloadImportBatch(this@DownloadService, items)
+                        result.onSuccess { summary ->
+                            showCompletionNotification(summary)
+                        }
+                    } finally {
+                        observerJob?.cancel()
+                        ServiceCompat.stopForeground(
+                            this@DownloadService,
+                            ServiceCompat.STOP_FOREGROUND_REMOVE
+                        )
+                        stopSelf()
                     }
-                    stopSelf()
                 }
             }
+
             ACTION_START -> {
                 val url = intent.getStringExtra(EXTRA_URL)?.trim().orEmpty()
                 val targetPlaylistId = intent.getStringExtra(EXTRA_PLAYLIST_ID)?.takeIf { it.isNotBlank() }
@@ -95,18 +112,55 @@ class DownloadService : Service() {
                 observeDownloadState()
 
                 downloadJob = serviceScope.launch {
-                    val result = YtDlpDownloader.downloadAudio(this@DownloadService, url, targetPlaylistId)
-                    observerJob?.cancel()
-                    ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
-
-                    result.onSuccess { summary ->
-                        showCompletionNotification(summary)
+                    try {
+                        val result = YtDlpDownloader.downloadAudio(
+                            context = this@DownloadService,
+                            url = url,
+                            targetPlaylistId = targetPlaylistId
+                        )
+                        result.onSuccess { summary ->
+                            showCompletionNotification(summary)
+                        }
+                    } finally {
+                        observerJob?.cancel()
+                        ServiceCompat.stopForeground(
+                            this@DownloadService,
+                            ServiceCompat.STOP_FOREGROUND_REMOVE
+                        )
+                        stopSelf()
                     }
-                    stopSelf()
                 }
             }
         }
         return START_NOT_STICKY
+    }
+
+    private fun readAndDeleteImportQueue(path: String): List<ImportTrackRequest> {
+        val file = File(path)
+        if (!file.exists()) return emptyList()
+        return try {
+            val array = JSONArray(file.readText())
+            buildList {
+                for (i in 0 until array.length()) {
+                    val obj = array.optJSONObject(i) ?: continue
+                    val url = obj.optString("url").trim()
+                    if (url.isBlank()) continue
+                    add(
+                        ImportTrackRequest(
+                            url = url,
+                            artist = obj.optString("artist"),
+                            title = obj.optString("title"),
+                            playlistName = obj.optString("playlistName").takeIf { it.isNotBlank() }
+                        )
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("DownloadService", "Failed to read import queue file", e)
+            emptyList()
+        } finally {
+            runCatching { file.delete() }
+        }
     }
 
     private fun observeDownloadState() {
@@ -240,23 +294,44 @@ class DownloadService : Service() {
         private const val NOTIFICATION_ID = 2001
         private const val COMPLETION_NOTIFICATION_ID = 2002
 
-        const val ACTION_START = "com.example.fvkli.action.START_DOWNLOAD"
-        const val ACTION_CANCEL = "com.example.fvkli.action.CANCEL_DOWNLOAD"
+        const val ACTION_START = "io.github.maxkunev.fvkli.action.START_DOWNLOAD"
+        const val ACTION_CANCEL = "io.github.maxkunev.fvkli.action.CANCEL_DOWNLOAD"
+        const val ACTION_START_IMPORT = "io.github.maxkunev.fvkli.action.START_IMPORT"
         const val EXTRA_URL = "extra_url"
         const val EXTRA_PLAYLIST_ID = "extra_playlist_id"
-        const val ACTION_START_IMPORT = "com.example.fvkli.action.START_IMPORT"
+        const val EXTRA_IMPORT_FILE_PATH = "extra_import_file_path"
 
-        @Volatile
-        private var pendingImportItems: List<ImportTrackRequest> = emptyList()
+        suspend fun startImport(context: Context, items: List<ImportTrackRequest>): Boolean {
+            if (items.isEmpty()) return false
+            val queueFile = withContext(Dispatchers.IO) {
+                runCatching {
+                    val array = JSONArray()
+                    items.forEach { item ->
+                        array.put(
+                            JSONObject().apply {
+                                put("url", item.url)
+                                put("artist", item.artist)
+                                put("title", item.title)
+                                item.playlistName?.let { put("playlistName", it) }
+                            }
+                        )
+                    }
+                    File(context.cacheDir, "import_queue_${System.currentTimeMillis()}.json").apply {
+                        writeText(array.toString())
+                    }
+                }.onFailure {
+                    Log.e("DownloadService", "Failed to write import queue file", it)
+                }.getOrNull()
+            } ?: return false
 
-        fun startImport(context: Context, items: List<ImportTrackRequest>) {
-            if (items.isEmpty()) return
-            pendingImportItems = items
             val intent = Intent(context, DownloadService::class.java).apply {
                 action = ACTION_START_IMPORT
+                putExtra(EXTRA_IMPORT_FILE_PATH, queueFile.absolutePath)
             }
             ContextCompat.startForegroundService(context, intent)
+            return true
         }
+
         fun start(context: Context, url: String, targetPlaylistId: String? = null) {
             val cleanUrl = url.trim()
             if (cleanUrl.isBlank()) return
@@ -271,10 +346,11 @@ class DownloadService : Service() {
         }
 
         fun cancel(context: Context) {
+            YtDlpDownloader.cancelDownload()
             val intent = Intent(context, DownloadService::class.java).apply {
                 action = ACTION_CANCEL
             }
-            context.startService(intent)
+            runCatching { context.startService(intent) }
         }
     }
 }
