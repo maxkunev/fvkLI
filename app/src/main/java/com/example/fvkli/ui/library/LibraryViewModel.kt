@@ -15,8 +15,8 @@ import com.example.fvkli.models.SortOption
 import com.example.fvkli.models.Track
 import com.example.fvkli.player.AudioPlayer
 import com.example.fvkli.player.PlaybackState
-import com.example.fvkli.ui.components.PlaylistAnchor
-import com.example.fvkli.ui.components.PlaylistShelfAnchor
+import com.example.fvkli.ui.library.playlist.PlaylistAnchor
+import com.example.fvkli.ui.library.playlist.PlaylistShelfAnchor
 import com.example.fvkli.ui.components.TrackAnchor
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow

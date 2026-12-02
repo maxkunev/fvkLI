@@ -25,8 +25,8 @@ import com.example.fvkli.core.util.ShareHelper
 import com.example.fvkli.player.AudioPlayer
 import com.example.fvkli.ui.components.AddSourceMenuOverlay
 import com.example.fvkli.ui.components.MiniPlayer
-import com.example.fvkli.ui.components.PlaylistContextMenuOverlay
-import com.example.fvkli.ui.components.PlaylistExpandedGridOverlay
+import com.example.fvkli.ui.library.playlist.PlaylistContextMenuOverlay
+import com.example.fvkli.ui.library.playlist.PlaylistExpandedGridOverlay
 import com.example.fvkli.ui.components.SortMenuOverlay
 import com.example.fvkli.ui.components.TrackContextMenuOverlay
 import com.example.fvkli.ui.library.LibraryDialogsHost

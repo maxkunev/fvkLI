@@ -4,8 +4,8 @@ import android.net.Uri
 import com.example.fvkli.models.Playlist
 import com.example.fvkli.models.SortOption
 import com.example.fvkli.models.Track
-import com.example.fvkli.ui.components.PlaylistAnchor
-import com.example.fvkli.ui.components.PlaylistShelfAnchor
+import com.example.fvkli.ui.library.playlist.PlaylistAnchor
+import com.example.fvkli.ui.library.playlist.PlaylistShelfAnchor
 import com.example.fvkli.ui.components.TrackAnchor
 
 sealed interface LibraryDialog {

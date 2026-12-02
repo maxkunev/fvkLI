@@ -28,9 +28,9 @@ import com.example.fvkli.data.DownloadState
 import com.example.fvkli.models.Playlist
 import com.example.fvkli.models.Track
 import com.example.fvkli.player.PlaybackState
-import com.example.fvkli.ui.components.PlaylistAnchor
-import com.example.fvkli.ui.components.PlaylistShelf
-import com.example.fvkli.ui.components.PlaylistShelfAnchor
+import com.example.fvkli.ui.library.playlist.PlaylistAnchor
+import com.example.fvkli.ui.library.playlist.PlaylistShelf
+import com.example.fvkli.ui.library.playlist.PlaylistShelfAnchor
 import com.example.fvkli.ui.components.TrackAnchor
 import com.example.fvkli.ui.components.TrackItem
 import com.example.fvkli.ui.theme.FvkColors
