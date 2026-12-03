@@ -55,6 +55,7 @@ import com.example.fvkli.ui.components.common.FloatingMenuDivider
 import com.example.fvkli.ui.components.common.FloatingMenuRow
 import com.example.fvkli.ui.theme.FvkColors
 import kotlin.math.roundToInt
+import androidx.compose.material.icons.rounded.Download
 
 @Composable
 fun AddSourceMenuOverlay(
@@ -63,7 +64,8 @@ fun AddSourceMenuOverlay(
     hasMiniPlayer: Boolean = false,
     onDismiss: () -> Unit,
     onFromLinkClick: () -> Unit,
-    onFromDeviceClick: () -> Unit
+    onFromDeviceClick: () -> Unit,
+    onDownloadsClick: () -> Unit
 ) {
     val iconRotation by animateFloatAsState(
         targetValue = if (visible) 45f else 0f,
@@ -102,7 +104,7 @@ fun AddSourceMenuOverlay(
                     .align(Alignment.BottomEnd)
                     .padding(end = 16.dp, bottom = menuBottomPadding)
                     .width(IntrinsicSize.Max)
-                    .widthIn(min = 112.dp)
+                    .widthIn(min = 148.dp)
             ) {
                 FloatingMenuRow("Link", Icons.Rounded.Link, iconFirst = true) {
                     onDismiss()
@@ -112,6 +114,11 @@ fun AddSourceMenuOverlay(
                 FloatingMenuRow("Local", Icons.Rounded.Smartphone, iconFirst = true) {
                     onDismiss()
                     onFromDeviceClick()
+                }
+                FloatingMenuDivider()
+                FloatingMenuRow("Downloads", Icons.Rounded.Download, iconFirst = true) {
+                    onDismiss()
+                    onDownloadsClick()
                 }
             }
 

@@ -4,20 +4,21 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.fvkli.data.DownloadState
+import com.example.fvkli.data.DownloadQueueManager
 import com.example.fvkli.data.LibraryRepository
 import com.example.fvkli.data.LibrarySnapshot
 import com.example.fvkli.data.LocalMediaImporter
 import com.example.fvkli.data.UserPreferences
-import com.example.fvkli.data.YtDlpDownloader
+import com.example.fvkli.models.DownloadQueueState
+import com.example.fvkli.models.EnqueueResult
 import com.example.fvkli.models.Playlist
 import com.example.fvkli.models.SortOption
 import com.example.fvkli.models.Track
 import com.example.fvkli.player.AudioPlayer
 import com.example.fvkli.player.PlaybackState
+import com.example.fvkli.ui.components.TrackAnchor
 import com.example.fvkli.ui.library.playlist.PlaylistAnchor
 import com.example.fvkli.ui.library.playlist.PlaylistShelfAnchor
-import com.example.fvkli.ui.components.TrackAnchor
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -33,7 +34,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private val userPrefs = UserPreferences(appContext)
 
     val playbackState: StateFlow<PlaybackState> = AudioPlayer.playbackState
-    val downloadState: StateFlow<DownloadState> = YtDlpDownloader.downloadState
+    val downloadQueueState: StateFlow<DownloadQueueState> = DownloadQueueManager.state
 
     private val _uiState = MutableStateFlow(
         LibraryUiState(
@@ -48,36 +49,22 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     val events: SharedFlow<LibraryEvent> = _events.asSharedFlow()
 
     private var lastHandledTick = 0
-    private var wasLoading = false
 
     init {
+        viewModelScope.launch {
+            DownloadQueueManager.initialize(appContext)
+        }
         refreshLibrary()
         observeDownloads()
     }
 
     private fun observeDownloads() {
         viewModelScope.launch {
-            YtDlpDownloader.downloadState.collect { dl ->
-                if (dl.libraryUpdateTick > lastHandledTick) {
-                    lastHandledTick = dl.libraryUpdateTick
-                    if (dl.lastRolledBackIds.isNotEmpty()) {
-                        dl.lastRolledBackIds.forEach { AudioPlayer.removeTrackFromQueue(it) }
-                        YtDlpDownloader.consumeRolledBackIds()
-                    }
+            DownloadQueueManager.state.collect { queue ->
+                if (queue.libraryUpdateTick > lastHandledTick) {
+                    lastHandledTick = queue.libraryUpdateTick
                     refreshLibrary()
                 }
-
-                if (wasLoading && !dl.isLoading) {
-                    val msg = dl.statusText
-                    if (msg.startsWith("Ready") || msg.startsWith("Added")) {
-                        updateState { it.copy(addLinkUrl = "") }
-                    }
-                    val addDialogOpen = _uiState.value.activeDialog is LibraryDialog.AddLink
-                    if (!addDialogOpen && msg.isNotBlank() && msg != "Cancelled") {
-                        emitToast(msg)
-                    }
-                }
-                wasLoading = dl.isLoading
             }
         }
     }
@@ -202,9 +189,22 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setSettingsVisible(visible: Boolean) = updateState { it.copy(showSettingsScreen = visible) }
+    fun setDownloadsVisible(visible: Boolean) = updateState { it.copy(showDownloadsScreen = visible) }
     fun setPlayerVisible(visible: Boolean) = updateState { it.copy(showPlayerScreen = visible) }
     fun setAddMenuVisible(visible: Boolean) = updateState { it.copy(showAddMenu = visible) }
     fun setSortMenuVisible(visible: Boolean) = updateState { it.copy(showSortMenu = visible) }
+
+    fun openDownloadsFromNotification() = updateState {
+        it.copy(
+            showSettingsScreen = false,
+            showPlayerScreen = false,
+            showAddMenu = false,
+            showSortMenu = false,
+            showExpandedPlaylists = false,
+            activeDialog = null,
+            showDownloadsScreen = true
+        )
+    }
 
     fun openExpandedPlaylists(anchor: PlaylistShelfAnchor) {
         if (!_uiState.value.isTrackSelectionMode) {
@@ -280,19 +280,17 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         it.copy(selectedPlaylistIds = setOf(playlist.id))
     }
 
-    // --- Диалоги и загрузки ---
+    // --- Диалоги и очередь загрузок ---
 
     fun openAddLinkDialog() {
-        YtDlpDownloader.clearStatus()
         updateState {
             it.copy(
-                downloadTargetPlaylistId = null,
+                addLinkUrl = "",
+                downloadTargetPlaylistId = it.activePlaylistId,
                 activeDialog = LibraryDialog.AddLink
             )
         }
     }
-
-    fun reopenAddLinkDialog() = updateState { it.copy(activeDialog = LibraryDialog.AddLink) }
 
     fun onAddLinkUrlChange(url: String) = updateState { it.copy(addLinkUrl = url) }
 
@@ -300,28 +298,76 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         it.copy(downloadTargetPlaylistId = playlistId)
     }
 
-    fun minimizeAddLinkDialog() {
-        updateState { it.copy(activeDialog = null) }
-        emitToast("Downloading in background...")
+    fun submitAddLink() {
+        val state = _uiState.value
+        val url = state.addLinkUrl.trim()
+        if (url.isBlank()) return
+
+        val targetPlaylistId = state.downloadTargetPlaylistId
+        val targetPlaylistName = state.playlists.find { it.id == targetPlaylistId }?.name
+
+        updateState {
+            it.copy(
+                activeDialog = null,
+                addLinkUrl = ""
+            )
+        }
+
+        viewModelScope.launch {
+            val res = DownloadQueueManager.enqueueUrl(
+                context = appContext,
+                rawUrl = url,
+                targetPlaylistId = targetPlaylistId,
+                targetPlaylistName = targetPlaylistName
+            )
+            when (res) {
+                is EnqueueResult.Enqueued -> {
+                    val activeCount = DownloadQueueManager.state.value.activeAndQueuedCount
+                    val msg = if (activeCount > 1) {
+                        "Added to queue ($activeCount)"
+                    } else {
+                        "Downloading in background..."
+                    }
+                    emitToast(msg)
+                }
+                EnqueueResult.AlreadyInLibrary -> emitToast("Already in library")
+                EnqueueResult.AlreadyInQueue -> emitToast("Already in download queue")
+                EnqueueResult.QueueFull -> emitToast("Queue limit reached (100). Wait or clear failed items.")
+                EnqueueResult.Empty -> emitToast("Invalid link")
+            }
+        }
+    }
+
+    fun retryDownloadTask(taskId: String) {
+        viewModelScope.launch {
+            DownloadQueueManager.retryTask(appContext, taskId)
+        }
+    }
+
+    fun cancelOrRemoveDownloadTask(taskId: String) {
+        viewModelScope.launch {
+            DownloadQueueManager.cancelOrRemoveTask(appContext, taskId)
+        }
+    }
+
+    fun clearCompletedDownloads() {
+        viewModelScope.launch {
+            DownloadQueueManager.clearCompleted(appContext)
+        }
     }
 
     fun onSharedUrlReceived(sharedUrl: String) {
-        val isLoading = downloadState.value.isLoading
         updateState {
             it.copy(
                 showSettingsScreen = false,
+                showDownloadsScreen = false,
                 showAddMenu = false,
                 showPlayerScreen = false,
                 showExpandedPlaylists = false,
                 activeDialog = LibraryDialog.AddLink,
-                addLinkUrl = if (!isLoading) sharedUrl else it.addLinkUrl,
-                downloadTargetPlaylistId = if (!isLoading) null else it.downloadTargetPlaylistId
+                addLinkUrl = sharedUrl,
+                downloadTargetPlaylistId = it.activePlaylistId
             )
-        }
-        if (!isLoading) {
-            YtDlpDownloader.clearStatus()
-        } else {
-            emitToast("Wait for current download to finish")
         }
     }
 

@@ -10,19 +10,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
-import com.example.fvkli.data.DownloadState
-import com.example.fvkli.service.DownloadService
 import com.example.fvkli.ui.components.AddLinkDialog
+import com.example.fvkli.ui.components.common.DarkDialog
 import com.example.fvkli.ui.library.playlist.CreateOrEditPlaylistDialog
 import com.example.fvkli.ui.library.playlist.DeletePlaylistsDialog
 import com.example.fvkli.ui.library.playlist.DisbandPlaylistDialog
 import com.example.fvkli.ui.library.playlist.PlaylistPickerDialog
-import com.example.fvkli.ui.components.common.DarkDialog
 
 @Composable
 fun LibraryDialogsHost(
     uiState: LibraryUiState,
-    downloadState: DownloadState,
     viewModel: LibraryViewModel
 ) {
     val context = LocalContext.current
@@ -35,21 +32,12 @@ fun LibraryDialogsHost(
 
         LibraryDialog.AddLink -> {
             AddLinkDialog(
-                url = if (downloadState.isLoading && uiState.addLinkUrl.isBlank()) {
-                    downloadState.activeUrl
-                } else {
-                    uiState.addLinkUrl
-                },
+                url = uiState.addLinkUrl,
                 onUrlChange = viewModel::onAddLinkUrlChange,
-                statusText = downloadState.statusText,
                 playlists = uiState.playlists,
                 selectedPlaylistId = uiState.downloadTargetPlaylistId,
                 onSelectPlaylistId = viewModel::onDownloadTargetPlaylistChange,
-                isLoading = downloadState.isLoading,
-                progress = downloadState.progress,
                 onDismiss = viewModel::dismissDialog,
-                onMinimize = viewModel::minimizeAddLinkDialog,
-                onCancelClick = { DownloadService.cancel(context) },
                 onDownloadClick = {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                         ContextCompat.checkSelfPermission(
@@ -59,11 +47,7 @@ fun LibraryDialogsHost(
                     ) {
                         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
-                    DownloadService.start(
-                        context = context,
-                        url = uiState.addLinkUrl,
-                        targetPlaylistId = uiState.downloadTargetPlaylistId
-                    )
+                    viewModel.submitAddLink()
                 }
             )
         }

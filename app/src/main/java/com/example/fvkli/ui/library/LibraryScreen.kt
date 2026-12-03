@@ -24,22 +24,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
-import com.example.fvkli.data.DownloadState
+import com.example.fvkli.models.DownloadQueueState
 import com.example.fvkli.models.Playlist
 import com.example.fvkli.models.Track
 import com.example.fvkli.player.PlaybackState
+import com.example.fvkli.ui.components.TrackAnchor
+import com.example.fvkli.ui.components.TrackItem
 import com.example.fvkli.ui.library.playlist.PlaylistAnchor
 import com.example.fvkli.ui.library.playlist.PlaylistShelf
 import com.example.fvkli.ui.library.playlist.PlaylistShelfAnchor
-import com.example.fvkli.ui.components.TrackAnchor
-import com.example.fvkli.ui.components.TrackItem
 import com.example.fvkli.ui.theme.FvkColors
 
 @Composable
 fun LibraryScreen(
     uiState: LibraryUiState,
     playbackState: PlaybackState,
-    downloadState: DownloadState,
+    downloadQueueState: DownloadQueueState,
     currentTrack: Track?,
     onFabPositioned: (Offset) -> Unit,
     onSortButtonPositioned: (Offset) -> Unit,
@@ -68,17 +68,15 @@ fun LibraryScreen(
         label = "fabBottomPadding"
     )
 
-    val showDownloadBadge = downloadState.isLoading &&
-            uiState.activeDialog !is LibraryDialog.AddLink &&
-            !uiState.isSelectionMode
+    val hideDownloadBadge = uiState.isSelectionMode || uiState.showDownloadsScreen
 
     Scaffold(
         modifier = modifier,
         containerColor = FvkColors.Background,
         floatingActionButton = {
             DownloadFab(
-                downloadState = downloadState,
-                showBadge = showDownloadBadge,
+                queueState = downloadQueueState,
+                hideBadge = hideDownloadBadge,
                 bottomPadding = fabBottomPadding,
                 onFabClick = onFabClick,
                 onBadgeClick = onDownloadBadgeClick,

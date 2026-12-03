@@ -22,6 +22,34 @@ object UrlUtils {
                 trimmed.startsWith("https://", ignoreCase = true)
     }
 
+    fun isLikelyPlaylistUrl(rawUrl: String?): Boolean {
+        val trimmed = rawUrl?.trim().orEmpty()
+        if (trimmed.isBlank()) return false
+        val uri = runCatching { Uri.parse(trimmed) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
+        val path = uri.path?.lowercase(Locale.ROOT).orEmpty()
+
+        if ((host.contains("youtube.com") || host.contains("youtu.be")) &&
+            !uri.getQueryParameter("list").isNullOrBlank()
+        ) {
+            return true
+        }
+        return path.contains("/playlist") || path.contains("/sets/") || path.contains("/album/")
+    }
+
+    fun queueDedupeKey(rawUrl: String?): String? {
+        val trimmed = rawUrl?.trim().orEmpty()
+        if (trimmed.isBlank()) return null
+
+        if (isLikelyPlaylistUrl(trimmed)) {
+            val uri = runCatching { Uri.parse(trimmed) }.getOrNull()
+            val listParam = uri?.getQueryParameter("list")?.takeIf { it.isNotBlank() }
+            if (listParam != null) return "pl:$listParam"
+            return "pl:${trimmed.lowercase(Locale.ROOT)}"
+        }
+        return normalizeSourceUrl(trimmed)
+    }
+
     fun normalizeSourceUrl(rawUrl: String?): String? {
         val trimmed = rawUrl?.trim().orEmpty()
         if (trimmed.isBlank()) return null

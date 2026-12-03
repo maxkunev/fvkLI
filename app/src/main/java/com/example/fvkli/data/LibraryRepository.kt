@@ -27,7 +27,21 @@ object LibraryRepository {
             playlists = PlaylistStorage.loadPlaylistsSync(context),
             nonEmptyPlaylistIds = nonEmptyIds
         )
-        return LibrarySnapshot(tracks = freshTracks, playlists = freshPlaylists)
+        val validPlaylistIds = freshPlaylists.map { it.id }.toSet()
+        val orphanIds = freshTracks
+            .filter { it.playlistId != null && it.playlistId !in validPlaylistIds }
+            .map { it.id }
+
+        val healedTracks = if (orphanIds.isNotEmpty()) {
+            TrackStorage.assignTracksToPlaylistSync(context, orphanIds, null)
+            val orphanSet = orphanIds.toSet()
+            freshTracks.map { if (it.id in orphanSet) it.copy(playlistId = null) else it }
+        } else {
+            freshTracks
+        }
+
+        DownloadQueueManager.detachMissingPlaylistsSync(context, validPlaylistIds)
+        return LibrarySnapshot(tracks = healedTracks, playlists = freshPlaylists)
     }
 
     suspend fun updateTrackMeta(

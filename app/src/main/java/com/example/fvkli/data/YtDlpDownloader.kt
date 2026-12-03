@@ -5,153 +5,196 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Log
 import com.example.fvkli.core.util.UrlUtils
+import com.example.fvkli.models.DownloadTask
+import com.example.fvkli.models.DownloadTaskKind
 import com.example.fvkli.models.ImportTrackRequest
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.net.URL
-import java.util.Collections
 import java.util.Locale
 import java.util.UUID
 
-data class DownloadState(
-    val isLoading: Boolean = false,
-    val statusText: String = "",
-    val progress: Float? = null,
-    val currentIndex: Int = 0,
-    val downloadedCount: Int = 0,
-    val totalCount: Int = 0,
-    val activeUrl: String = "",
-    val lastRolledBackIds: List<String> = emptyList(),
-    val libraryUpdateTick: Int = 0
-)
+sealed interface TaskExecutionResult {
+    data class Completed(
+        val resolvedTitle: String,
+        val summary: String,
+        val downloadedCount: Int,
+        val totalCount: Int
+    ) : TaskExecutionResult
+
+    data class Failed(
+        val resolvedTitle: String,
+        val statusText: String,
+        val errorCode: String,
+        val errorDetails: String,
+        val failedItems: List<ImportTrackRequest> = emptyList(),
+        val downloadedCount: Int = 0,
+        val totalCount: Int = 0
+    ) : TaskExecutionResult
+
+    data object Cancelled : TaskExecutionResult
+}
 
 object YtDlpDownloader {
 
-    private var isInitialized = false
-    private var isUpdated = false
+    private val initLock = Any()
+    @Volatile private var isInitialized = false
+    @Volatile private var isUpdated = false
 
+    @Volatile private var activeTaskId: String? = null
     @Volatile private var currentProcessId: String? = null
-    @Volatile private var isCancelled = false
-
-    private val _downloadState = MutableStateFlow(DownloadState())
-    val downloadState: StateFlow<DownloadState> = _downloadState.asStateFlow()
+    @Volatile private var cancelledTaskId: String? = null
 
     private data class PlaylistEntry(
         val url: String,
         val title: String
     )
 
-    fun clearStatus() {
-        if (!_downloadState.value.isLoading) {
-            _downloadState.update { it.copy(statusText = "", progress = null) }
+    private data class ExtractedSource(
+        val playlistTitle: String?,
+        val entries: List<PlaylistEntry>
+    )
+
+    private data class SavedTrackResult(
+        val file: File,
+        val displayTitle: String
+    )
+
+    fun cancelTask(taskId: String) {
+        if (activeTaskId == taskId) {
+            cancelledTaskId = taskId
+            currentProcessId?.let { pid ->
+                runCatching { YoutubeDL.getInstance().destroyProcessById(pid) }
+            }
         }
     }
 
-    fun consumeRolledBackIds() {
-        _downloadState.update { it.copy(lastRolledBackIds = emptyList()) }
-    }
-
-    fun cancelDownload() {
-        isCancelled = true
-        currentProcessId?.let { id ->
-            runCatching { YoutubeDL.getInstance().destroyProcessById(id) }
-        }
-    }
+    private fun isCancelledFor(taskId: String): Boolean = cancelledTaskId == taskId
 
     private fun ensureInitialized(
         context: Context,
         onStatus: (String) -> Unit
     ) {
-        val appContext = context.applicationContext
-        if (!isInitialized) {
-            onStatus("Unpacking core...")
-            YoutubeDL.getInstance().init(appContext)
-            FFmpeg.getInstance().init(appContext)
-            isInitialized = true
-        }
-        if (!isUpdated) {
-            onStatus("Updating yt-dlp, pls wait...")
-            runCatching {
-                val status = YoutubeDL.getInstance().updateYoutubeDL(appContext)
-                Log.d("YtDlpDownloader", "Update status: $status")
-            }.onFailure { err ->
-                Log.w("YtDlpDownloader", "yt-dlp update skipped: ${err.message}")
+        synchronized(initLock) {
+            val appContext = context.applicationContext
+            if (!isInitialized) {
+                onStatus("Unpacking core...")
+                YoutubeDL.getInstance().init(appContext)
+                FFmpeg.getInstance().init(appContext)
+                isInitialized = true
             }
-            isUpdated = true
+            if (!isUpdated) {
+                onStatus("Updating yt-dlp...")
+                runCatching {
+                    val status = YoutubeDL.getInstance().updateYoutubeDL(appContext)
+                    Log.d("YtDlpDownloader", "Update status: $status")
+                }.onFailure { err ->
+                    Log.w("YtDlpDownloader", "yt-dlp update skipped: ${err.message}")
+                }
+                isUpdated = true
+            }
         }
     }
 
-    suspend fun downloadAudio(
+    suspend fun executeTask(
         context: Context,
-        url: String,
-        targetPlaylistId: String? = null
-    ): Result<String> = withContext(Dispatchers.IO) {
-        isCancelled = false
-        val cleanUrl = url.trim()
-        val sessionTrackIds = Collections.synchronizedList(mutableListOf<String>())
-
-        _downloadState.update {
-            it.copy(
-                isLoading = true,
-                statusText = "Fetching info...",
-                progress = null,
-                downloadedCount = 0,
-                totalCount = 0,
-                activeUrl = cleanUrl,
-                lastRolledBackIds = emptyList()
-            )
+        task: DownloadTask,
+        onProgress: (
+            title: String?,
+            statusText: String,
+            progress: Float?,
+            currentIndex: Int,
+            totalCount: Int,
+            downloadedCount: Int
+        ) -> Unit,
+        onTrackSaved: () -> Unit
+    ): TaskExecutionResult = withContext(Dispatchers.IO) {
+        activeTaskId = task.id
+        if (cancelledTaskId != task.id) {
+            cancelledTaskId = null
         }
 
         try {
-            ensureInitialized(context) { msg ->
-                _downloadState.update { it.copy(statusText = msg) }
+            when (task.kind) {
+                DownloadTaskKind.URL -> executeUrlTask(context, task, onProgress, onTrackSaved)
+                DownloadTaskKind.JSON_IMPORT -> executeImportTask(context, task, onProgress, onTrackSaved)
             }
-            if (isCancelled) throw CancellationException("Cancelled")
+        } finally {
+            currentProcessId = null
+            if (activeTaskId == task.id) {
+                activeTaskId = null
+            }
+            if (cancelledTaskId == task.id) {
+                cancelledTaskId = null
+            }
+        }
+    }
+
+    private suspend fun executeUrlTask(
+        context: Context,
+        task: DownloadTask,
+        onProgress: (String?, String, Float?, Int, Int, Int) -> Unit,
+        onTrackSaved: () -> Unit
+    ): TaskExecutionResult {
+        var resolvedTitle = task.title
+
+        return try {
+            ensureInitialized(context) { msg ->
+                onProgress(null, msg, null, 0, task.totalCount, 0)
+            }
+            if (isCancelledFor(task.id)) return TaskExecutionResult.Cancelled
             currentCoroutineContext().ensureActive()
 
-            _downloadState.update { it.copy(statusText = "Fetching info...") }
-            val entries = extractPlaylistEntries(cleanUrl)
+            val entries: List<PlaylistEntry>
+            if (task.pendingItems.isNotEmpty()) {
+                entries = task.pendingItems.map {
+                    PlaylistEntry(it.url, it.title.ifBlank { "Track" })
+                }
+            } else {
+                onProgress(null, "Fetching info...", null, 0, 0, 0)
+                val extracted = extractPlaylistEntries(task.id, task.sourceUrl)
+                if (isCancelledFor(task.id)) return TaskExecutionResult.Cancelled
+                currentCoroutineContext().ensureActive()
 
-            if (isCancelled) throw CancellationException("Cancelled")
-            currentCoroutineContext().ensureActive()
+                entries = extracted.entries
+                if (!extracted.playlistTitle.isNullOrBlank()) {
+                    resolvedTitle = extracted.playlistTitle
+                }
+            }
 
             if (entries.isEmpty()) {
-                val msg = "No tracks found"
-                _downloadState.update {
-                    it.copy(isLoading = false, statusText = "Error: $msg", progress = null, activeUrl = "")
-                }
-                return@withContext Result.failure(Exception(msg))
+                return TaskExecutionResult.Failed(
+                    resolvedTitle = resolvedTitle,
+                    statusText = "No tracks found",
+                    errorCode = "ERR_NOT_FOUND",
+                    errorDetails = "URL: ${task.sourceUrl}\nDetails: No downloadable audio tracks were found."
+                )
             }
 
             val existingUrlKeys = TrackStorage.loadTracksSync(context)
                 .mapNotNull { UrlUtils.normalizeSourceUrl(it.sourceUrl) }
                 .toMutableSet()
 
-            val isPlaylist = entries.size > 1
+            val isPlaylist = entries.size > 1 || task.pendingItems.isNotEmpty()
             var downloadedCount = 0
             var duplicateCount = 0
-            var failedCount = 0
-            var lastSavedFile: File? = null
+            var lastSaved: SavedTrackResult? = null
+            val failedItems = mutableListOf<ImportTrackRequest>()
+            val failureLogs = mutableListOf<String>()
+            var firstErrorCode: String? = null
 
-            _downloadState.update {
-                it.copy(downloadedCount = 0, totalCount = entries.size)
-            }
+            onProgress(resolvedTitle, "Starting...", 0f, 0, entries.size, 0)
 
             for ((index, entry) in entries.withIndex()) {
-                if (isCancelled) throw CancellationException("Cancelled")
+                if (isCancelledFor(task.id)) return TaskExecutionResult.Cancelled
                 currentCoroutineContext().ensureActive()
 
                 val normKey = UrlUtils.normalizeSourceUrl(entry.url)
@@ -165,191 +208,144 @@ object YtDlpDownloader {
                 } else {
                     "Downloading..."
                 }
-
-                _downloadState.update {
-                    it.copy(
-                        currentIndex = index + 1,
-                        progress = 0f,
-                        statusText = statusPrefix
-                    )
-                }
+                onProgress(resolvedTitle, statusPrefix, 0f, index + 1, entries.size, downloadedCount)
 
                 val itemResult = downloadSingleItem(
                     context = context,
+                    taskId = task.id,
                     itemUrl = entry.url,
                     fallbackTitle = entry.title,
-                    targetPlaylistId = targetPlaylistId,
+                    targetPlaylistId = task.targetPlaylistId,
                     onProgress = { percent ->
-                        if (!isCancelled) {
-                            _downloadState.update {
-                                it.copy(progress = (percent / 100f).coerceIn(0f, 1f))
-                            }
+                        if (!isCancelledFor(task.id)) {
+                            onProgress(
+                                null,
+                                statusPrefix,
+                                (percent / 100f).coerceIn(0f, 1f),
+                                index + 1,
+                                entries.size,
+                                downloadedCount
+                            )
                         }
                     }
                 )
 
-                if (isCancelled) throw CancellationException("Cancelled")
+                if (isCancelledFor(task.id)) return TaskExecutionResult.Cancelled
 
-                itemResult.onSuccess { savedFile ->
+                itemResult.onSuccess { saved ->
                     if (normKey != null) existingUrlKeys.add(normKey)
-                    sessionTrackIds.add(savedFile.nameWithoutExtension)
                     downloadedCount++
-                    lastSavedFile = savedFile
-                    _downloadState.update {
-                        it.copy(
-                            downloadedCount = downloadedCount,
-                            libraryUpdateTick = it.libraryUpdateTick + 1
-                        )
-                    }
-                }.onFailure { err ->
-                    if (isCancelled || err is CancellationException) {
-                        throw CancellationException("Cancelled")
-                    }
+                    lastSaved = saved
                     if (!isPlaylist) {
-                        throw err
+                        resolvedTitle = saved.displayTitle
                     }
-                    failedCount++
-                }
-            }
-
-            if (downloadedCount == 0 && duplicateCount > 0 && failedCount == 0) {
-                val summary = if (isPlaylist) "All tracks already in library" else "Already in library"
-                _downloadState.update {
-                    it.copy(
-                        isLoading = false,
-                        statusText = summary,
-                        progress = null,
-                        downloadedCount = 0,
-                        totalCount = 0,
-                        activeUrl = ""
-                    )
-                }
-                Result.success(summary)
-            } else if (downloadedCount == 0) {
-                val msg = "Could not download tracks"
-                _downloadState.update {
-                    it.copy(
-                        isLoading = false,
-                        statusText = "Error: $msg",
-                        progress = null,
-                        downloadedCount = 0,
-                        totalCount = 0,
-                        activeUrl = ""
-                    )
-                }
-                Result.failure(Exception(msg))
-            } else {
-                val summary = if (!isPlaylist && lastSavedFile != null) {
-                    val sizeMb = String.format(Locale.US, "%.2f", lastSavedFile!!.length() / (1024.0 * 1024.0))
-                    "Ready! ($sizeMb MB)"
-                } else {
-                    val extras = buildList {
-                        if (duplicateCount > 0) add("$duplicateCount already saved")
-                        if (failedCount > 0) add("$failedCount failed")
+                    onTrackSaved()
+                }.onFailure { err ->
+                    if (isCancelledFor(task.id) || err is CancellationException) {
+                        return TaskExecutionResult.Cancelled
                     }
-                    if (extras.isNotEmpty()) {
-                        "Added $downloadedCount tracks (${extras.joinToString(", ")})"
-                    } else {
-                        "Added $downloadedCount tracks"
-                    }
-                }
-
-                _downloadState.update {
-                    it.copy(
-                        isLoading = false,
-                        statusText = summary,
-                        progress = null,
-                        downloadedCount = 0,
-                        totalCount = 0,
-                        activeUrl = "",
-                        libraryUpdateTick = it.libraryUpdateTick + 1
-                    )
-                }
-                Result.success(summary)
-            }
-        } catch (e: CancellationException) {
-            withContext(NonCancellable) {
-                val idsToRemove = sessionTrackIds.toList()
-                TrackStorage.deleteTracksByIdsSync(context, idsToRemove)
-                _downloadState.update {
-                    it.copy(
-                        isLoading = false,
-                        statusText = "Cancelled",
-                        progress = null,
-                        downloadedCount = 0,
-                        totalCount = 0,
-                        activeUrl = "",
-                        lastRolledBackIds = idsToRemove,
-                        libraryUpdateTick = it.libraryUpdateTick + 1
-                    )
-                }
-            }
-            Result.failure(Exception("Cancelled"))
-        } catch (e: Exception) {
-            if (isCancelled) {
-                withContext(NonCancellable) {
-                    val idsToRemove = sessionTrackIds.toList()
-                    TrackStorage.deleteTracksByIdsSync(context, idsToRemove)
-                    _downloadState.update {
-                        it.copy(
-                            isLoading = false,
-                            statusText = "Cancelled",
-                            progress = null,
+                    val code = classifyError(err)
+                    if (!isPlaylist) {
+                        return TaskExecutionResult.Failed(
+                            resolvedTitle = resolvedTitle,
+                            statusText = shortErrorLabel(code),
+                            errorCode = code,
+                            errorDetails = buildErrorDetails(code, task.sourceUrl, err),
                             downloadedCount = 0,
-                            totalCount = 0,
-                            activeUrl = "",
-                            lastRolledBackIds = idsToRemove,
-                            libraryUpdateTick = it.libraryUpdateTick + 1
+                            totalCount = 1
                         )
                     }
-                }
-                Result.failure(Exception("Cancelled"))
-            } else {
-                _downloadState.update {
-                    it.copy(
-                        isLoading = false,
-                        statusText = "Error: ${e.localizedMessage}",
-                        progress = null,
-                        downloadedCount = 0,
-                        totalCount = 0,
-                        activeUrl = ""
+                    if (firstErrorCode == null) firstErrorCode = code
+                    failedItems.add(
+                        ImportTrackRequest(
+                            url = entry.url,
+                            artist = "",
+                            title = entry.title,
+                            playlistName = null
+                        )
                     )
+                    failureLogs.add("- ${entry.title} (${entry.url}): [$code] ${err.message ?: err.javaClass.simpleName}")
                 }
-                Result.failure(e)
             }
-        } finally {
-            currentProcessId = null
+
+            if (failedItems.isNotEmpty()) {
+                val code = if (downloadedCount > 0) "ERR_PARTIAL" else (firstErrorCode ?: "ERR_UNKNOWN")
+                val status = if (downloadedCount > 0) {
+                    "Added $downloadedCount • ${failedItems.size} failed"
+                } else {
+                    "Failed (${failedItems.size} tracks)"
+                }
+                val details = buildString {
+                    append("Code: $code\n")
+                    append("Source: ${task.sourceUrl}\n")
+                    append("Failed tracks (${failedItems.size}):\n")
+                    append(failureLogs.joinToString("\n"))
+                }
+                return TaskExecutionResult.Failed(
+                    resolvedTitle = resolvedTitle,
+                    statusText = status,
+                    errorCode = code,
+                    errorDetails = details,
+                    failedItems = failedItems,
+                    downloadedCount = downloadedCount,
+                    totalCount = entries.size
+                )
+            }
+
+            val summary = when {
+                downloadedCount == 0 && duplicateCount > 0 ->
+                    if (isPlaylist) "All tracks already in library" else "Already in library"
+                !isPlaylist && lastSaved != null -> {
+                    val sizeMb = String.format(Locale.US, "%.2f", lastSaved!!.file.length() / (1024.0 * 1024.0))
+                    "Saved ($sizeMb MB)"
+                }
+                duplicateCount > 0 -> "Added $downloadedCount tracks ($duplicateCount skipped)"
+                else -> "Added $downloadedCount tracks"
+            }
+
+            TaskExecutionResult.Completed(
+                resolvedTitle = resolvedTitle,
+                summary = summary,
+                downloadedCount = downloadedCount,
+                totalCount = entries.size
+            )
+        } catch (t: Throwable) {
+            if (isCancelledFor(task.id) || t is CancellationException) {
+                TaskExecutionResult.Cancelled
+            } else {
+                val code = classifyError(t)
+                TaskExecutionResult.Failed(
+                    resolvedTitle = resolvedTitle,
+                    statusText = shortErrorLabel(code),
+                    errorCode = code,
+                    errorDetails = buildErrorDetails(code, task.sourceUrl, t),
+                    failedItems = task.pendingItems
+                )
+            }
         }
     }
 
-    suspend fun downloadImportBatch(
+    private suspend fun executeImportTask(
         context: Context,
-        items: List<ImportTrackRequest>
-    ): Result<String> = withContext(Dispatchers.IO) {
-        if (items.isEmpty()) return@withContext Result.success("Nothing to import")
-
-        isCancelled = false
-        val sessionTrackIds = Collections.synchronizedList(mutableListOf<String>())
-        val createdPlaylistIds = Collections.synchronizedSet(mutableSetOf<String>())
-
-        _downloadState.update {
-            it.copy(
-                isLoading = true,
-                statusText = "Preparing import...",
-                progress = null,
-                currentIndex = 0,
+        task: DownloadTask,
+        onProgress: (String?, String, Float?, Int, Int, Int) -> Unit,
+        onTrackSaved: () -> Unit
+    ): TaskExecutionResult {
+        val items = task.pendingItems
+        if (items.isEmpty()) {
+            return TaskExecutionResult.Completed(
+                resolvedTitle = task.title,
+                summary = "Nothing to import",
                 downloadedCount = 0,
-                totalCount = items.size,
-                activeUrl = "JSON Backup",
-                lastRolledBackIds = emptyList()
+                totalCount = 0
             )
         }
 
-        try {
+        return try {
             ensureInitialized(context) { msg ->
-                _downloadState.update { it.copy(statusText = msg) }
+                onProgress(null, msg, null, 0, items.size, 0)
             }
-            if (isCancelled) throw CancellationException("Cancelled")
+            if (isCancelledFor(task.id)) return TaskExecutionResult.Cancelled
             currentCoroutineContext().ensureActive()
 
             val existingUrlKeys = TrackStorage.loadTracksSync(context)
@@ -358,10 +354,12 @@ object YtDlpDownloader {
 
             var downloadedCount = 0
             var duplicateCount = 0
-            var failedCount = 0
+            val failedItems = mutableListOf<ImportTrackRequest>()
+            val failureLogs = mutableListOf<String>()
+            var firstErrorCode: String? = null
 
             for ((index, item) in items.withIndex()) {
-                if (isCancelled) throw CancellationException("Cancelled")
+                if (isCancelledFor(task.id)) return TaskExecutionResult.Cancelled
                 currentCoroutineContext().ensureActive()
 
                 val normKey = UrlUtils.normalizeSourceUrl(item.url)
@@ -371,13 +369,8 @@ object YtDlpDownloader {
                 }
 
                 val displayTitle = item.title.ifBlank { "Track ${index + 1}" }
-                _downloadState.update {
-                    it.copy(
-                        currentIndex = index + 1,
-                        progress = 0f,
-                        statusText = "${index + 1}/${items.size} • $displayTitle"
-                    )
-                }
+                val statusPrefix = "${index + 1}/${items.size} • $displayTitle"
+                onProgress(null, statusPrefix, 0f, index + 1, items.size, downloadedCount)
 
                 val existingPlaylistId = item.playlistName?.let { plName ->
                     PlaylistStorage.loadPlaylistsSync(context)
@@ -387,25 +380,30 @@ object YtDlpDownloader {
 
                 val itemResult = downloadSingleItem(
                     context = context,
+                    taskId = task.id,
                     itemUrl = item.url,
                     fallbackTitle = displayTitle,
                     targetPlaylistId = existingPlaylistId,
                     overrideArtist = item.artist,
                     overrideTitle = item.title,
                     onProgress = { percent ->
-                        if (!isCancelled) {
-                            _downloadState.update {
-                                it.copy(progress = (percent / 100f).coerceIn(0f, 1f))
-                            }
+                        if (!isCancelledFor(task.id)) {
+                            onProgress(
+                                null,
+                                statusPrefix,
+                                (percent / 100f).coerceIn(0f, 1f),
+                                index + 1,
+                                items.size,
+                                downloadedCount
+                            )
                         }
                     }
                 )
 
-                if (isCancelled) throw CancellationException("Cancelled")
+                if (isCancelledFor(task.id)) return TaskExecutionResult.Cancelled
 
-                itemResult.onSuccess { savedFile ->
-                    val trackId = savedFile.nameWithoutExtension
-                    sessionTrackIds.add(trackId)
+                itemResult.onSuccess { saved ->
+                    val trackId = saved.file.nameWithoutExtension
                     if (normKey != null) existingUrlKeys.add(normKey)
 
                     val targetName = item.playlistName
@@ -415,115 +413,82 @@ object YtDlpDownloader {
                         val resolvedId = if (match != null) {
                             match.id
                         } else {
-                            val (created, _) = PlaylistStorage.createPlaylistSync(
+                            PlaylistStorage.createPlaylistSync(
                                 context = context,
                                 existing = latestPlaylists,
                                 name = targetName,
                                 coverUri = null
-                            )
-                            createdPlaylistIds.add(created.id)
-                            created.id
+                            ).first.id
                         }
                         TrackStorage.assignTracksToPlaylistSync(context, listOf(trackId), resolvedId)
                     }
 
                     downloadedCount++
-                    _downloadState.update {
-                        it.copy(
-                            downloadedCount = downloadedCount,
-                            libraryUpdateTick = it.libraryUpdateTick + 1
-                        )
-                    }
+                    onTrackSaved()
                 }.onFailure { err ->
-                    if (isCancelled || err is CancellationException) {
-                        throw CancellationException("Cancelled")
+                    if (isCancelledFor(task.id) || err is CancellationException) {
+                        return TaskExecutionResult.Cancelled
                     }
-                    failedCount++
+                    val code = classifyError(err)
+                    if (firstErrorCode == null) firstErrorCode = code
+                    failedItems.add(item)
+                    failureLogs.add("- $displayTitle (${item.url}): [$code] ${err.message ?: err.javaClass.simpleName}")
                 }
+            }
+
+            if (failedItems.isNotEmpty()) {
+                val code = if (downloadedCount > 0) "ERR_PARTIAL" else (firstErrorCode ?: "ERR_UNKNOWN")
+                val status = if (downloadedCount > 0) {
+                    "Imported $downloadedCount • ${failedItems.size} failed"
+                } else {
+                    "Import failed (${failedItems.size} tracks)"
+                }
+                val details = buildString {
+                    append("Code: $code\n")
+                    append("Source: JSON Backup\n")
+                    append("Failed tracks (${failedItems.size}):\n")
+                    append(failureLogs.joinToString("\n"))
+                }
+                return TaskExecutionResult.Failed(
+                    resolvedTitle = task.title,
+                    statusText = status,
+                    errorCode = code,
+                    errorDetails = details,
+                    failedItems = failedItems,
+                    downloadedCount = downloadedCount,
+                    totalCount = items.size
+                )
             }
 
             val summary = when {
-                downloadedCount == 0 && duplicateCount > 0 && failedCount == 0 ->
-                    "All tracks already in library"
-                downloadedCount == 0 ->
-                    "Could not import tracks ($failedCount failed)"
-                else -> {
-                    val extras = buildList {
-                        if (duplicateCount > 0) add("$duplicateCount skipped")
-                        if (failedCount > 0) add("$failedCount failed")
-                    }
-                    if (extras.isNotEmpty()) {
-                        "Imported $downloadedCount tracks (${extras.joinToString(", ")})"
-                    } else {
-                        "Imported $downloadedCount tracks"
-                    }
-                }
+                downloadedCount == 0 && duplicateCount > 0 -> "All tracks already in library"
+                duplicateCount > 0 -> "Imported $downloadedCount tracks ($duplicateCount skipped)"
+                else -> "Imported $downloadedCount tracks"
             }
 
-            _downloadState.update {
-                it.copy(
-                    isLoading = false,
-                    statusText = summary,
-                    progress = null,
-                    downloadedCount = 0,
-                    totalCount = 0,
-                    activeUrl = "",
-                    libraryUpdateTick = it.libraryUpdateTick + 1
+            TaskExecutionResult.Completed(
+                resolvedTitle = task.title,
+                summary = summary,
+                downloadedCount = downloadedCount,
+                totalCount = items.size
+            )
+        } catch (t: Throwable) {
+            if (isCancelledFor(task.id) || t is CancellationException) {
+                TaskExecutionResult.Cancelled
+            } else {
+                val code = classifyError(t)
+                TaskExecutionResult.Failed(
+                    resolvedTitle = task.title,
+                    statusText = shortErrorLabel(code),
+                    errorCode = code,
+                    errorDetails = buildErrorDetails(code, "JSON Backup", t),
+                    failedItems = items
                 )
             }
-            if (downloadedCount == 0 && failedCount > 0) {
-                Result.failure(Exception(summary))
-            } else {
-                Result.success(summary)
-            }
-        } catch (e: Exception) {
-            withContext(NonCancellable) {
-                if (isCancelled || e is CancellationException) {
-                    val idsToRemove = sessionTrackIds.toList()
-                    TrackStorage.deleteTracksByIdsSync(context, idsToRemove)
-                    cleanupEmptyCreatedPlaylists(context, createdPlaylistIds)
-                    _downloadState.update {
-                        it.copy(
-                            isLoading = false,
-                            statusText = "Import cancelled",
-                            progress = null,
-                            downloadedCount = 0,
-                            totalCount = 0,
-                            activeUrl = "",
-                            lastRolledBackIds = idsToRemove,
-                            libraryUpdateTick = it.libraryUpdateTick + 1
-                        )
-                    }
-                } else {
-                    _downloadState.update {
-                        it.copy(
-                            isLoading = false,
-                            statusText = "Error: ${e.localizedMessage}",
-                            progress = null,
-                            downloadedCount = 0,
-                            totalCount = 0,
-                            activeUrl = ""
-                        )
-                    }
-                }
-            }
-            Result.failure(e)
-        } finally {
-            currentProcessId = null
         }
     }
 
-    private fun cleanupEmptyCreatedPlaylists(context: Context, createdIds: Set<String>) {
-        if (createdIds.isEmpty()) return
-        val usedIds = TrackStorage.loadTracksSync(context).mapNotNull { it.playlistId }.toSet()
-        val latest = PlaylistStorage.loadPlaylistsSync(context)
-        val cleaned = latest.filterNot { it.id in createdIds && it.id !in usedIds }
-        if (cleaned.size != latest.size) {
-            PlaylistStorage.savePlaylistsSync(context, cleaned)
-        }
-    }
-
-    private fun extractPlaylistEntries(url: String): List<PlaylistEntry> {
+    private fun extractPlaylistEntries(taskId: String, url: String): ExtractedSource {
         val processId = "extract_${UUID.randomUUID()}"
         currentProcessId = processId
 
@@ -538,13 +503,18 @@ object YtDlpDownloader {
             val rawOut = response.out.trim()
             val jsonStart = rawOut.indexOf('{')
             if (jsonStart < 0) {
-                return if (isCancelled) emptyList() else listOf(PlaylistEntry(url, "Track"))
+                return if (isCancelledFor(taskId)) {
+                    ExtractedSource(null, emptyList())
+                } else {
+                    ExtractedSource(null, listOf(PlaylistEntry(url, "Track")))
+                }
             }
 
             val json = JSONObject(rawOut.substring(jsonStart))
             val entriesArray = json.optJSONArray("entries")
 
             if (entriesArray != null && entriesArray.length() > 0) {
+                val plTitle = json.optString("title").takeIf { it.isNotBlank() }
                 val result = mutableListOf<PlaylistEntry>()
                 for (i in 0 until entriesArray.length()) {
                     val item = entriesArray.optJSONObject(i) ?: continue
@@ -557,7 +527,9 @@ object YtDlpDownloader {
                     if (!itemUrl.startsWith("http")) {
                         val id = item.optString("id").ifEmpty { itemUrl }
                         val ieKey = item.optString("ie_key")
-                        if (id.isNotBlank() && (ieKey.equals("Youtube", ignoreCase = true) || url.contains("youtu", ignoreCase = true))) {
+                        if (id.isNotBlank() &&
+                            (ieKey.equals("Youtube", ignoreCase = true) || url.contains("youtu", ignoreCase = true))
+                        ) {
                             itemUrl = "https://www.youtube.com/watch?v=$id"
                         }
                     }
@@ -566,14 +538,18 @@ object YtDlpDownloader {
                         result.add(PlaylistEntry(itemUrl, title))
                     }
                 }
-                result
+                ExtractedSource(plTitle, result)
             } else {
                 val singleTitle = json.optString("title").ifBlank { "Track" }
                 val singleUrl = json.optString("webpage_url").ifEmpty { url }
-                listOf(PlaylistEntry(singleUrl, singleTitle))
+                ExtractedSource(singleTitle, listOf(PlaylistEntry(singleUrl, singleTitle)))
             }
-        } catch (_: Exception) {
-            if (isCancelled) emptyList() else listOf(PlaylistEntry(url, "Track"))
+        } catch (_: Throwable) {
+            if (isCancelledFor(taskId)) {
+                ExtractedSource(null, emptyList())
+            } else {
+                ExtractedSource(null, listOf(PlaylistEntry(url, "Track")))
+            }
         } finally {
             currentProcessId = null
         }
@@ -581,13 +557,14 @@ object YtDlpDownloader {
 
     private fun downloadSingleItem(
         context: Context,
+        taskId: String,
         itemUrl: String,
         fallbackTitle: String,
         targetPlaylistId: String? = null,
         overrideArtist: String? = null,
         overrideTitle: String? = null,
         onProgress: (Float) -> Unit
-    ): Result<File> {
+    ): Result<SavedTrackResult> {
         val trackId = TrackStorage.generateTrackId()
         val tempDir = File(context.cacheDir, "dl_tmp_$trackId").apply { mkdirs() }
         val processId = "dl_$trackId"
@@ -605,12 +582,12 @@ object YtDlpDownloader {
             }
 
             YoutubeDL.getInstance().execute(request, processId) { progress, _, _ ->
-                if (!isCancelled && progress >= 0f) {
+                if (!isCancelledFor(taskId) && progress >= 0f) {
                     onProgress(progress)
                 }
             }
 
-            if (isCancelled) throw CancellationException("Cancelled")
+            if (isCancelledFor(taskId)) throw CancellationException("Cancelled")
 
             val files = tempDir.listFiles()?.toList().orEmpty()
             val audioFile = files.firstOrNull { file ->
@@ -664,18 +641,28 @@ object YtDlpDownloader {
             val (parsedArtist, parsedTitle) = TrackStorage.parseArtistAndTitle(rawTitle, uploader)
             val artist = overrideArtist?.trim()?.takeIf { it.isNotBlank() } ?: parsedArtist
             val title = overrideTitle?.trim()?.takeIf { it.isNotBlank() } ?: parsedTitle
+
+            val effectivePlaylistId = targetPlaylistId?.takeIf { pId ->
+                PlaylistStorage.loadPlaylistsSync(context).any { it.id == pId }
+            }
+
             TrackStorage.saveTrackMetaSync(
                 dir = audioDir,
                 id = trackId,
                 artist = artist,
                 title = title,
-                playlistId = targetPlaylistId,
+                playlistId = effectivePlaylistId,
                 sourceUrl = resolvedSourceUrl
             )
 
-            Result.success(finalAudioFile)
-        } catch (e: Exception) {
-            Result.failure(e)
+            val displayTitle = if (artist.isNotBlank() && artist != "Unknown") {
+                "$artist - $title"
+            } else {
+                title
+            }
+            Result.success(SavedTrackResult(finalAudioFile, displayTitle))
+        } catch (t: Throwable) {
+            Result.failure(t)
         } finally {
             currentProcessId = null
             tempDir.deleteRecursively()
@@ -699,5 +686,41 @@ object YtDlpDownloader {
             Log.e("YtDlpDownloader", "Fallback thumbnail failed: ${it.message}")
             targetFile.delete()
         }
+    }
+
+    private fun classifyError(t: Throwable): String {
+        val msg = (t.message ?: t.localizedMessage ?: "").lowercase(Locale.ROOT)
+        return when {
+            t is Error || msg.contains("init") || msg.contains("ffmpeg") || msg.contains("python") ->
+                "ERR_CORE"
+            msg.contains("unsupported url") || msg.contains("not a valid url") ->
+                "ERR_UNSUPPORTED"
+            msg.contains("private") || msg.contains("sign in") || msg.contains("age") ||
+                    msg.contains("members-only") || msg.contains("403") || msg.contains("401") ||
+                    msg.contains("bot") || msg.contains("copyright") || msg.contains("login") ->
+                "ERR_PRIVATE"
+            msg.contains("404") || msg.contains("unavailable") || msg.contains("not found") ||
+                    msg.contains("removed") || msg.contains("deleted") ->
+                "ERR_NOT_FOUND"
+            msg.contains("timed out") || msg.contains("resolve") || msg.contains("connection") ||
+                    msg.contains("network") || msg.contains("urlopen") || msg.contains("http error 5") ||
+                    msg.contains("unreachable") || msg.contains("no address") ->
+                "ERR_NET"
+            else -> "ERR_UNKNOWN"
+        }
+    }
+
+    private fun shortErrorLabel(code: String): String = when (code) {
+        "ERR_NET" -> "Network error"
+        "ERR_PRIVATE" -> "Unavailable or private"
+        "ERR_NOT_FOUND" -> "Not found"
+        "ERR_UNSUPPORTED" -> "Unsupported link"
+        "ERR_CORE" -> "Downloader core error"
+        else -> "Download failed"
+    }
+
+    private fun buildErrorDetails(code: String, source: String, t: Throwable): String {
+        val raw = t.message?.trim().orEmpty().ifBlank { t.javaClass.simpleName }
+        return "Code: $code\nSource: $source\nDetails: $raw"
     }
 }

@@ -8,13 +8,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.fvkli.data.LibraryBackupManager
 import com.example.fvkli.data.LibraryRepository
-import com.example.fvkli.data.YtDlpDownloader
 import com.example.fvkli.models.ExportPreview
 import com.example.fvkli.models.ExportPreviewPlaylist
 import com.example.fvkli.models.ImportPreview
 import com.example.fvkli.models.Playlist
 import com.example.fvkli.models.Track
-import com.example.fvkli.service.DownloadService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +23,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.example.fvkli.data.DownloadQueueManager
+import com.example.fvkli.models.EnqueueResult
 
 enum class LegalDoc(val title: String, val body: String) {
     PRIVACY(
@@ -184,13 +184,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun canStartImport(): Boolean {
-        if (YtDlpDownloader.downloadState.value.isLoading) {
-            emitToast("Wait for current download to finish")
-            return false
-        }
-        return true
-    }
+    fun canStartImport(): Boolean = true
 
     fun onImportFileSelected(uri: Uri?, playlists: List<Playlist>, tracks: List<Track>) {
         if (uri == null) return
@@ -216,10 +210,6 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         selectedPlaylistNames: Set<String>,
         includeStandalone: Boolean
     ) {
-        if (YtDlpDownloader.downloadState.value.isLoading) {
-            emitToast("A download is already in progress")
-            return
-        }
         val preview = _uiState.value.importPreview ?: return
         val queue = LibraryBackupManager.buildImportQueue(
             preview = preview,
@@ -230,12 +220,17 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         if (queue.isEmpty()) return
 
         viewModelScope.launch {
-            val started = DownloadService.startImport(appContext, queue)
-            if (started) {
-                _events.tryEmit(SettingsEvent.ImportStarted)
-                emitToast("Importing ${queue.size} tracks...")
-            } else {
-                emitToast("Failed to start import")
+            when (DownloadQueueManager.enqueueImportBatch(appContext, queue)) {
+                is EnqueueResult.Enqueued -> {
+                    _events.tryEmit(SettingsEvent.ImportStarted)
+                    emitToast("Added ${queue.size} tracks to download queue")
+                }
+                EnqueueResult.QueueFull -> {
+                    emitToast("Queue limit reached (100). Wait or clear failed items.")
+                }
+                else -> {
+                    emitToast("Failed to start import")
+                }
             }
         }
     }

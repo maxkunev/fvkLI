@@ -23,16 +23,17 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.fvkli.core.util.ShareHelper
 import com.example.fvkli.player.AudioPlayer
-import com.example.fvkli.ui.library.AddSourceMenuOverlay
 import com.example.fvkli.ui.components.MiniPlayer
-import com.example.fvkli.ui.library.playlist.PlaylistContextMenuOverlay
-import com.example.fvkli.ui.library.playlist.PlaylistExpandedGridOverlay
-import com.example.fvkli.ui.library.SortMenuOverlay
-import com.example.fvkli.ui.library.TrackContextMenuOverlay
+import com.example.fvkli.ui.downloads.DownloadsScreen
+import com.example.fvkli.ui.library.AddSourceMenuOverlay
 import com.example.fvkli.ui.library.LibraryDialogsHost
 import com.example.fvkli.ui.library.LibraryEvent
 import com.example.fvkli.ui.library.LibraryScreen
 import com.example.fvkli.ui.library.LibraryViewModel
+import com.example.fvkli.ui.library.SortMenuOverlay
+import com.example.fvkli.ui.library.TrackContextMenuOverlay
+import com.example.fvkli.ui.library.playlist.PlaylistContextMenuOverlay
+import com.example.fvkli.ui.library.playlist.PlaylistExpandedGridOverlay
 import com.example.fvkli.ui.player.PlayerScreen
 import com.example.fvkli.ui.settings.SettingsScreen
 import kotlinx.coroutines.launch
@@ -40,12 +41,13 @@ import kotlinx.coroutines.launch
 @Composable
 fun AppRoot(
     sharedUrlEvent: Pair<String, Long>? = null,
+    openDownloadsEvent: Long? = null,
     viewModel: LibraryViewModel = viewModel()
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
     val playbackState by viewModel.playbackState.collectAsState()
-    val downloadState by viewModel.downloadState.collectAsState()
+    val downloadQueueState by viewModel.downloadQueueState.collectAsState()
 
     var fabOffset by remember { mutableStateOf(Offset.Zero) }
     var sortButtonOffset by remember { mutableStateOf(Offset.Zero) }
@@ -61,6 +63,12 @@ fun AppRoot(
     LaunchedEffect(sharedUrlEvent) {
         val sharedUrl = sharedUrlEvent?.first ?: return@LaunchedEffect
         viewModel.onSharedUrlReceived(sharedUrl)
+    }
+
+    LaunchedEffect(openDownloadsEvent) {
+        if (openDownloadsEvent != null) {
+            viewModel.openDownloadsFromNotification()
+        }
     }
 
     LaunchedEffect(viewModel) {
@@ -95,7 +103,7 @@ fun AppRoot(
         LibraryScreen(
             uiState = uiState,
             playbackState = playbackState,
-            downloadState = downloadState,
+            downloadQueueState = downloadQueueState,
             currentTrack = currentTrack,
             onFabPositioned = { fabOffset = it },
             onSortButtonPositioned = { sortButtonOffset = it },
@@ -112,7 +120,7 @@ fun AppRoot(
             onDeleteSelectedTracks = viewModel::openBatchDeleteTracksDialog,
             onOpenSettings = { viewModel.setSettingsVisible(true) },
             onFabClick = { viewModel.setAddMenuVisible(true) },
-            onDownloadBadgeClick = viewModel::reopenAddLinkDialog,
+            onDownloadBadgeClick = { viewModel.setDownloadsVisible(true) },
             onPlaylistClick = { viewModel.onPlaylistClick(it) },
             onPlaylistLongClick = viewModel::onPlaylistLongClick,
             onExpandPlaylists = viewModel::openExpandedPlaylists,
@@ -160,7 +168,8 @@ fun AppRoot(
             onFromLinkClick = viewModel::openAddLinkDialog,
             onFromDeviceClick = {
                 filePickerLauncher.launch(arrayOf("audio/*", "video/*"))
-            }
+            },
+            onDownloadsClick = { viewModel.setDownloadsVisible(true) }
         )
 
         SortMenuOverlay(
@@ -232,6 +241,16 @@ fun AppRoot(
             )
         }
 
+        DownloadsScreen(
+            visible = uiState.showDownloadsScreen,
+            queueState = downloadQueueState,
+            onRetryTask = viewModel::retryDownloadTask,
+            onCancelOrRemoveTask = viewModel::cancelOrRemoveDownloadTask,
+            onDismissCompletedTask = viewModel::cancelOrRemoveDownloadTask,
+            onClearCompleted = viewModel::clearCompletedDownloads,
+            onClose = { viewModel.setDownloadsVisible(false) }
+        )
+
         SettingsScreen(
             visible = uiState.showSettingsScreen,
             tracks = uiState.tracks,
@@ -243,7 +262,6 @@ fun AppRoot(
 
     LibraryDialogsHost(
         uiState = uiState,
-        downloadState = downloadState,
         viewModel = viewModel
     )
 }

@@ -154,6 +154,7 @@ object LibraryBackupManager {
             val existingUrlKeys = existingTracks
                 .mapNotNull { UrlUtils.normalizeSourceUrl(it.sourceUrl) }
                 .toMutableSet()
+                .apply { addAll(DownloadQueueManager.activeQueuedUrlKeys()) }
             val existingPlaylistNamesLower = existingPlaylists
                 .map { it.name.trim().lowercase(Locale.ROOT) }
                 .toSet()

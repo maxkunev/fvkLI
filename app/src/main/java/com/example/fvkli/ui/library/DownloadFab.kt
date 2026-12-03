@@ -8,10 +8,12 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,9 +30,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -39,68 +41,82 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.fvkli.data.DownloadState
+import com.example.fvkli.models.DownloadQueueState
 import com.example.fvkli.ui.theme.FvkColors
 
 @Composable
 fun DownloadFab(
-    downloadState: DownloadState,
-    showBadge: Boolean,
+    queueState: DownloadQueueState,
+    hideBadge: Boolean,
     bottomPadding: Dp,
     onFabClick: () -> Unit,
     onBadgeClick: () -> Unit,
     onFabPositioned: (Offset) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isLoading = downloadState.isLoading
+    val isDownloading = queueState.isDownloading
+    val failedCount = queueState.failedCount
+    val showBadge = !hideBadge && (isDownloading || failedCount > 0)
+    val active = queueState.activeTask
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier
-            .padding(bottom = bottomPadding)
-            .then(
-                if (showBadge) {
-                    Modifier.clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onBadgeClick
-                    )
-                } else {
-                    Modifier
-                }
-            )
+        modifier = modifier.padding(bottom = bottomPadding)
     ) {
         AnimatedVisibility(
             visible = showBadge,
             enter = fadeIn() + expandVertically(),
             exit = fadeOut() + shrinkVertically()
         ) {
+            val isErrorOnly = !isDownloading && failedCount > 0
+            val borderColor = if (isErrorOnly) {
+                FvkColors.Danger.copy(alpha = 0.85f)
+            } else {
+                FvkColors.Accent.copy(alpha = 0.65f)
+            }
+
+            val badgeText = when {
+                isErrorOnly -> "! $failedCount"
+                queueState.activeAndQueuedCount > 1 -> "${queueState.activeAndQueuedCount}"
+                active != null && active.totalCount > 1 -> "${active.currentIndex}/${active.totalCount}"
+                active?.progress != null -> "${(active.progress * 100).toInt()}%"
+                else -> "..."
+            }
+
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Surface(
                     shape = CircleShape,
                     color = FvkColors.SurfaceElevated,
-                    border = BorderStroke(1.dp, FvkColors.Accent.copy(alpha = 0.65f)),
+                    border = BorderStroke(1.dp, borderColor),
                     shadowElevation = 8.dp,
-                    modifier = Modifier.defaultMinSize(minWidth = 60.dp, minHeight = 32.dp)
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 54.dp, minHeight = 32.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onBadgeClick)
                 ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
                         Text(
-                            text = if (downloadState.totalCount > 0) {
-                                "${downloadState.currentIndex}/${downloadState.totalCount}"
-                            } else {
-                                "..."
-                            },
-                            color = FvkColors.TextPrimary,
+                            text = badgeText,
+                            color = if (isErrorOnly) FvkColors.Danger else FvkColors.TextPrimary,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold
                         )
+                        if (isDownloading && failedCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(FvkColors.Danger)
+                            )
+                        }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(6.dp))
             }
         }
 
@@ -108,15 +124,20 @@ fun DownloadFab(
             modifier = Modifier.size(64.dp),
             contentAlignment = Alignment.Center
         ) {
-            if (isLoading) {
-                if (downloadState.totalCount > 0) {
-                    val currentFraction = downloadState.progress ?: 0f
-                    val completedBeforeCurrent = (downloadState.currentIndex - 1).coerceAtLeast(0)
-                    val overallProgress =
-                        ((completedBeforeCurrent + currentFraction) / downloadState.totalCount.toFloat())
+            if (isDownloading) {
+                val ringProgress: Float? = when {
+                    active == null -> null
+                    active.totalCount > 1 -> {
+                        val completedBefore = (active.currentIndex - 1).coerceAtLeast(0)
+                        ((completedBefore + (active.progress ?: 0f)) / active.totalCount.toFloat())
                             .coerceIn(0f, 1f)
+                    }
+                    else -> active.progress?.coerceIn(0f, 1f)
+                }
+
+                if (ringProgress != null) {
                     val animatedRing by animateFloatAsState(
-                        targetValue = overallProgress,
+                        targetValue = ringProgress,
                         animationSpec = tween(durationMillis = 250),
                         label = "fabRingProgress"
                     )

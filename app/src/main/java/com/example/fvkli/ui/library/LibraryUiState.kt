@@ -4,9 +4,9 @@ import android.net.Uri
 import com.example.fvkli.models.Playlist
 import com.example.fvkli.models.SortOption
 import com.example.fvkli.models.Track
+import com.example.fvkli.ui.components.TrackAnchor
 import com.example.fvkli.ui.library.playlist.PlaylistAnchor
 import com.example.fvkli.ui.library.playlist.PlaylistShelfAnchor
-import com.example.fvkli.ui.components.TrackAnchor
 
 sealed interface LibraryDialog {
     data object AddLink : LibraryDialog
@@ -49,6 +49,7 @@ data class LibraryUiState(
     val sortAscending: Boolean = false,
 
     val showSettingsScreen: Boolean = false,
+    val showDownloadsScreen: Boolean = false,
     val showPlayerScreen: Boolean = false,
     val showExpandedPlaylists: Boolean = false,
     val expandedPlaylistsAnchor: PlaylistShelfAnchor = PlaylistShelfAnchor(),
