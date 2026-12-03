@@ -27,10 +27,10 @@
 ## Screenshots
 
 <p align="center">
-  <img src="app/docs/library.png" width="22%" alt="Library View" />
-  <img src="app/docs/player.png" width="22%" alt="Full-Screen Player" />
-  <img src="app/docs/share_menu.png" width="22%" alt="Context Menu & Sharing" />
-  <img src="app/docs/settings.png" width="22%" alt="Settings & Storage" />
+  <img src="docs/library.png" width="22%" alt="Library View" />
+  <img src="docs/player.png" width="22%" alt="Full-Screen Player" />
+  <img src="docs/share_menu.png" width="22%" alt="Context Menu & Sharing" />
+  <img src="docs/settings.png" width="22%" alt="Settings & Storage" />
 </p>
 
 ## Why LI?
