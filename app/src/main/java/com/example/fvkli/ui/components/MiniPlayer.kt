@@ -1,4 +1,4 @@
-package com.example.fvkli.ui.theme.components
+package com.example.fvkli.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -15,12 +15,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -48,6 +46,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.fvkli.models.Track
+import com.example.fvkli.ui.components.common.CurvedTab
+import com.example.fvkli.ui.theme.FvkColors
 
 @Composable
 fun MiniPlayer(
@@ -82,31 +82,22 @@ fun MiniPlayer(
                 .fillMaxWidth()
                 .background(Color.Transparent)
         ) {
-            Box(
-                modifier = Modifier
-                    .padding(start = 6.dp)
-                    .width(69.dp)
-                    .height(26.dp)
-                    .clip(TrapezoidTabShape)
-                    .background(Color(0xFF282828))
-                    .clickable { onCloseClick() },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "Close player",
-                    tint = Color(0xFFB3B3B3),
-                    modifier = Modifier
-                        .padding(top = 2.dp)
-                        .size(18.dp)
-                )
-            }
+            CurvedTab(
+                icon = Icons.Rounded.Close,
+                contentDescription = "Close player",
+                backgroundColor = FvkColors.SurfaceContainer,
+                onClick = onCloseClick,
+                width = 69.dp,
+                height = 26.dp,
+                iconSize = 18.dp,
+                modifier = Modifier.padding(start = 6.dp)
+            )
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xFF282828))
-                    .clickable { onClick() }
+                    .background(FvkColors.SurfaceContainer)
+                    .clickable(onClick = onClick)
                     .navigationBarsPadding()
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -115,7 +106,7 @@ fun MiniPlayer(
                     modifier = Modifier
                         .size(42.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xFF1E1E1E)),
+                        .background(FvkColors.Surface),
                     contentAlignment = Alignment.Center
                 ) {
                     if (activeTrack.coverFile != null) {
@@ -135,7 +126,7 @@ fun MiniPlayer(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = activeTrack.title,
-                        color = Color.White,
+                        color = FvkColors.TextPrimary,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 15.sp,
                         maxLines = 1,
@@ -143,7 +134,7 @@ fun MiniPlayer(
                     )
                     Text(
                         text = activeTrack.artist,
-                        color = Color(0xFFB3B3B3),
+                        color = FvkColors.TextSecondary,
                         fontSize = 13.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -154,49 +145,24 @@ fun MiniPlayer(
                     Icon(
                         Icons.Rounded.SkipPrevious,
                         contentDescription = "Prev",
-                        tint = Color.White
+                        tint = FvkColors.TextPrimary
                     )
                 }
                 IconButton(onClick = onPlayPause) {
                     Icon(
                         imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = "Play/Pause",
-                        tint = Color(0xFF1DB954)
+                        tint = FvkColors.Accent
                     )
                 }
                 IconButton(onClick = onNext) {
-                    Icon(Icons.Rounded.SkipNext, contentDescription = "Next", tint = Color.White)
+                    Icon(
+                        Icons.Rounded.SkipNext,
+                        contentDescription = "Next",
+                        tint = FvkColors.TextPrimary
+                    )
                 }
             }
         }
     }
-}
-
-private val TrapezoidTabShape = GenericShape { size, _ ->
-    val w = size.width
-    val h = size.height
-    val flare = w * 0.16f
-    val topRadius = h * 0.44f
-
-    moveTo(0f, h)
-    cubicTo(
-        x1 = flare * 0.6f, y1 = h,
-        x2 = flare * 0.9f, y2 = h - flare * 0.4f,
-        x3 = flare, y3 = topRadius
-    )
-    quadraticTo(
-        x1 = flare, y1 = 0f,
-        x2 = flare + topRadius, y2 = 0f
-    )
-    lineTo(w - flare - topRadius, 0f)
-    quadraticTo(
-        x1 = w - flare, y1 = 0f,
-        x2 = w - flare, y2 = topRadius
-    )
-    cubicTo(
-        x1 = w - flare * 0.9f, y1 = h - flare * 0.4f,
-        x2 = w - flare * 0.6f, y2 = h,
-        x3 = w, y3 = h
-    )
-    close()
 }

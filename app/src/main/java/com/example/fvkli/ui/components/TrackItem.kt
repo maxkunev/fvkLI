@@ -1,4 +1,4 @@
-package com.example.fvkli.ui.theme.components
+package com.example.fvkli.ui.components
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -43,15 +44,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.fvkli.models.Track
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.offset
-import androidx.compose.material.icons.rounded.Check
+import com.example.fvkli.ui.components.common.SelectionCheckBadge
+import com.example.fvkli.ui.theme.FvkColors
 
 data class TrackAnchor(
     val x: Float = 0f,
@@ -76,17 +70,18 @@ fun TrackItem(
     var anchor by remember { mutableStateOf(TrackAnchor()) }
 
     val bgColor = when {
-        isElevated -> Color(0xFF2A2A2A)
-        isCurrent -> Color(0xFF1E1E1E)
-        isGrid -> Color(0xFF181818)
+        isElevated -> FvkColors.SurfaceHighlight
+        isCurrent -> FvkColors.Surface
+        isGrid -> FvkColors.SurfaceCard
         else -> Color.Transparent
     }
     val badgeBorderColor = when {
-        isElevated -> Color(0xFF2A2A2A)
-        isCurrent -> Color(0xFF1E1E1E)
-        isGrid -> Color(0xFF181818)
-        else -> Color(0xFF121212)
+        isElevated -> FvkColors.SurfaceHighlight
+        isCurrent -> FvkColors.Surface
+        isGrid -> FvkColors.SurfaceCard
+        else -> FvkColors.Background
     }
+
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = bgColor,
@@ -128,7 +123,7 @@ fun TrackItem(
                         modifier = Modifier
                             .fillMaxSize()
                             .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xFF242424)),
+                            .background(FvkColors.SurfaceItem),
                         contentAlignment = Alignment.Center
                     ) {
                         if (track.coverFile != null) {
@@ -160,7 +155,7 @@ fun TrackItem(
                                 Icon(
                                     imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                     contentDescription = null,
-                                    tint = Color(0xFF1DB954),
+                                    tint = FvkColors.Accent,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -182,7 +177,7 @@ fun TrackItem(
 
                 Text(
                     text = track.title,
-                    color = if (isCurrent) Color(0xFF1DB954) else Color.White,
+                    color = if (isCurrent) FvkColors.Accent else FvkColors.TextPrimary,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 14.sp,
                     maxLines = 1,
@@ -190,7 +185,7 @@ fun TrackItem(
                 )
                 Text(
                     text = track.artist,
-                    color = Color(0xFFB3B3B3),
+                    color = FvkColors.TextSecondary,
                     fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -208,7 +203,7 @@ fun TrackItem(
                     Icon(
                         imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = null,
-                        tint = Color(0xFF1DB954),
+                        tint = FvkColors.Accent,
                         modifier = Modifier
                             .padding(end = 8.dp)
                             .size(20.dp)
@@ -220,7 +215,7 @@ fun TrackItem(
                         modifier = Modifier
                             .fillMaxSize()
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF242424)),
+                            .background(FvkColors.SurfaceItem),
                         contentAlignment = Alignment.Center
                     ) {
                         if (track.coverFile != null) {
@@ -251,7 +246,7 @@ fun TrackItem(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = track.title,
-                        color = if (isCurrent) Color(0xFF1DB954) else Color.White,
+                        color = if (isCurrent) FvkColors.Accent else FvkColors.TextPrimary,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 15.sp,
                         maxLines = 1,
@@ -259,45 +254,13 @@ fun TrackItem(
                     )
                     Text(
                         text = track.artist,
-                        color = Color(0xFFB3B3B3),
+                        color = FvkColors.TextSecondary,
                         fontSize = 13.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun SelectionCheckBadge(
-    visible: Boolean,
-    borderColor: Color,
-    sizeDp: Int,
-    iconSizeDp: Int,
-    modifier: Modifier = Modifier
-) {
-    AnimatedVisibility(
-        visible = visible,
-        enter = scaleIn(tween(150), initialScale = 0.5f) + fadeIn(tween(150)),
-        exit = scaleOut(tween(120), targetScale = 0.5f) + fadeOut(tween(120)),
-        modifier = modifier
-    ) {
-        Box(
-            modifier = Modifier
-                .size(sizeDp.dp)
-                .clip(CircleShape)
-                .background(Color(0xFF1DB954))
-                .border(2.dp, borderColor, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Check,
-                contentDescription = "Selected",
-                tint = Color.White,
-                modifier = Modifier.size(iconSizeDp.dp)
-            )
         }
     }
 }

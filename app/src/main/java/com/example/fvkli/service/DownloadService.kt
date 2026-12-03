@@ -15,21 +15,23 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.fvkli.MainActivity
-import com.example.fvkli.data.AudioDownloader
-import com.example.fvkli.data.DownloadState
+import com.example.fvkli.data.DownloadQueueManager
+import com.example.fvkli.data.TaskExecutionResult
+import com.example.fvkli.data.YtDlpDownloader
+import com.example.fvkli.models.DownloadQueueState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import com.example.fvkli.data.ImportTrackRequest
+import kotlinx.coroutines.withContext
 
 class DownloadService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var workerJob: Job? = null
     private var observerJob: Job? = null
-    private var downloadJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -40,99 +42,113 @@ class DownloadService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_CANCEL -> {
-                AudioDownloader.cancelDownload(this)
+            ACTION_CANCEL_ALL -> {
+                serviceScope.launch {
+                    DownloadQueueManager.cancelAllActive(applicationContext)
+                }
                 return START_NOT_STICKY
             }
-            ACTION_START_IMPORT -> {
-                val items = pendingImportItems
-                pendingImportItems = emptyList()
-                if (items.isEmpty()) {
-                    if (!AudioDownloader.downloadState.value.isLoading) stopSelf()
-                    return START_NOT_STICKY
-                }
-                if (downloadJob?.isActive == true) {
-                    return START_NOT_STICKY
-                }
 
-                startForegroundWithNotification(
-                    AudioDownloader.downloadState.value.copy(
-                        isLoading = true,
-                        totalCount = items.size,
-                        statusText = "Preparing import..."
-                    )
-                )
-                observeDownloadState()
-
-                downloadJob = serviceScope.launch {
-                    val result = AudioDownloader.downloadImportBatch(this@DownloadService, items)
-                    observerJob?.cancel()
-                    ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
-
-                    result.onSuccess { summary ->
-                        showCompletionNotification(summary)
-                    }
-                    stopSelf()
-                }
-            }
-            ACTION_START -> {
-                val url = intent.getStringExtra(EXTRA_URL)?.trim().orEmpty()
-                val targetPlaylistId = intent.getStringExtra(EXTRA_PLAYLIST_ID)?.takeIf { it.isNotBlank() }
-                if (url.isBlank()) {
-                    if (!AudioDownloader.downloadState.value.isLoading) stopSelf()
-                    return START_NOT_STICKY
-                }
-                if (downloadJob?.isActive == true) {
-                    return START_NOT_STICKY
-                }
-
-                startForegroundWithNotification(
-                    AudioDownloader.downloadState.value.copy(
-                        isLoading = true,
-                        statusText = "Fetching info..."
-                    )
-                )
-                observeDownloadState()
-
-                downloadJob = serviceScope.launch {
-                    val result = AudioDownloader.downloadAudio(this@DownloadService, url, targetPlaylistId)
-                    observerJob?.cancel()
-                    ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
-
-                    result.onSuccess { summary ->
-                        showCompletionNotification(summary)
-                    }
-                    stopSelf()
-                }
+            ACTION_ENSURE_RUNNING, null -> {
+                startForegroundWithNotification(DownloadQueueManager.state.value)
+                startWorkerIfNeeded()
             }
         }
         return START_NOT_STICKY
     }
 
-    private fun observeDownloadState() {
+    private fun startWorkerIfNeeded() {
+        if (workerJob?.isActive == true) return
+
+        observeQueueState()
+
+        workerJob = serviceScope.launch {
+            var completedInSession = 0
+            var failedInSession = 0
+
+            try {
+                DownloadQueueManager.initialize(applicationContext)
+
+                while (true) {
+                    val nextTask = withContext(Dispatchers.IO) {
+                        DownloadQueueManager.claimNextQueuedTask(applicationContext)
+                    } ?: break
+
+                    val result = YtDlpDownloader.executeTask(
+                        context = applicationContext,
+                        task = nextTask,
+                        onProgress = { title, statusText, progress, currentIdx, totalCount, downloadedCount ->
+                            DownloadQueueManager.updateRunningProgress(
+                                taskId = nextTask.id,
+                                title = title,
+                                statusText = statusText,
+                                progress = progress,
+                                currentIndex = currentIdx,
+                                totalCount = totalCount,
+                                downloadedCount = downloadedCount
+                            )
+                        },
+                        onTrackSaved = {
+                            DownloadQueueManager.notifyLibraryUpdated()
+                        }
+                    )
+
+                    withContext(Dispatchers.IO) {
+                        DownloadQueueManager.finishTask(applicationContext, nextTask.id, result)
+                    }
+
+                    when (result) {
+                        is TaskExecutionResult.Completed -> completedInSession++
+                        is TaskExecutionResult.Failed -> failedInSession++
+                        TaskExecutionResult.Cancelled -> Unit
+                    }
+                }
+
+                if (completedInSession > 0 || failedInSession > 0) {
+                    showCompletionNotification(completedInSession, failedInSession)
+                }
+            } finally {
+                observerJob?.cancel()
+                observerJob = null
+                workerJob = null
+                ServiceCompat.stopForeground(
+                    this@DownloadService,
+                    ServiceCompat.STOP_FOREGROUND_REMOVE
+                )
+                stopSelf()
+            }
+        }
+    }
+
+    private fun observeQueueState() {
         observerJob?.cancel()
         observerJob = serviceScope.launch {
             var lastNotifyTime = 0L
+            var lastTaskId: String? = null
             var lastStatus = ""
-            var lastCount = -1
+            var lastActiveCount = -1
 
-            AudioDownloader.downloadState.collect { state ->
-                if (!state.isLoading) return@collect
+            DownloadQueueManager.state.collect { state ->
+                if (!state.isDownloading) return@collect
+                val active = state.activeTask
                 val now = SystemClock.elapsedRealtime()
-                val importantChange = state.statusText != lastStatus || state.downloadedCount != lastCount
+                val importantChange = active?.id != lastTaskId ||
+                        active?.statusText != lastStatus ||
+                        state.activeAndQueuedCount != lastActiveCount
 
                 if (importantChange || now - lastNotifyTime >= 400L) {
                     lastNotifyTime = now
-                    lastStatus = state.statusText
-                    lastCount = state.downloadedCount
-                    val manager = getSystemService(NotificationManager::class.java)
-                    manager.notify(NOTIFICATION_ID, buildProgressNotification(state))
+                    lastTaskId = active?.id
+                    lastStatus = active?.statusText.orEmpty()
+                    lastActiveCount = state.activeAndQueuedCount
+                    getSystemService(NotificationManager::class.java)
+                        .notify(NOTIFICATION_ID, buildProgressNotification(state))
                 }
             }
         }
     }
 
-    private fun startForegroundWithNotification(state: DownloadState) {
+    private fun startForegroundWithNotification(state: DownloadQueueState) {
         val notification = buildProgressNotification(state)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
@@ -145,19 +161,25 @@ class DownloadService : Service() {
         }
     }
 
-    private fun buildProgressNotification(state: DownloadState): Notification {
-        val openAppIntent = Intent(this, MainActivity::class.java).apply {
+    private fun openDownloadsPendingIntent(requestCode: Int): PendingIntent {
+        val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_DOWNLOADS, true)
         }
-        val contentPendingIntent = PendingIntent.getActivity(
+        return PendingIntent.getActivity(
             this,
-            0,
-            openAppIntent,
+            requestCode,
+            intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+    }
+
+    private fun buildProgressNotification(state: DownloadQueueState): Notification {
+        val active = state.activeTask
+        val queuedCount = state.activeAndQueuedCount
 
         val cancelIntent = Intent(this, DownloadService::class.java).apply {
-            action = ACTION_CANCEL
+            action = ACTION_CANCEL_ALL
         }
         val cancelPendingIntent = PendingIntent.getService(
             this,
@@ -166,24 +188,31 @@ class DownloadService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        val title = if (state.totalCount > 1) {
-            "Downloading (${state.currentIndex}/${state.totalCount})"
-        } else {
-            "Downloading audio"
+        val title = when {
+            active == null -> "Preparing downloads..."
+            queuedCount > 1 -> "Downloading (${queuedCount} in queue)"
+            active.totalCount > 1 -> "Downloading (${active.currentIndex}/${active.totalCount})"
+            else -> "Downloading audio"
         }
+
+        val subtitle = active?.let {
+            if (it.statusText.isNotBlank()) it.statusText else it.title
+        } ?: "Starting..."
+
+        val cancelLabel = if (queuedCount > 1) "Cancel all" else "Cancel"
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(title)
-            .setContentText(state.statusText.ifBlank { "Preparing..." })
-            .setContentIntent(contentPendingIntent)
+            .setContentText(subtitle)
+            .setContentIntent(openDownloadsPendingIntent(0))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .addAction(0, "Cancel", cancelPendingIntent)
+            .addAction(0, cancelLabel, cancelPendingIntent)
 
-        val p = state.progress
+        val p = active?.progress
         if (p == null) {
             builder.setProgress(100, 0, true)
         } else {
@@ -193,22 +222,21 @@ class DownloadService : Service() {
         return builder.build()
     }
 
-    private fun showCompletionNotification(summary: String) {
-        val openAppIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val contentPendingIntent = PendingIntent.getActivity(
-            this,
-            2,
-            openAppIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
+    private fun showCompletionNotification(completed: Int, failed: Int) {
+        val title = if (failed > 0) "Downloads finished with errors" else "Downloads complete"
+        val summary = buildList {
+            if (completed > 0) add("$completed completed")
+            if (failed > 0) add("$failed failed")
+        }.joinToString(" • ")
 
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentTitle("Download complete")
+            .setSmallIcon(
+                if (failed > 0) android.R.drawable.stat_notify_error
+                else android.R.drawable.stat_sys_download_done
+            )
+            .setContentTitle(title)
             .setContentText(summary)
-            .setContentIntent(contentPendingIntent)
+            .setContentIntent(openDownloadsPendingIntent(2))
             .setAutoCancel(true)
             .build()
 
@@ -240,41 +268,15 @@ class DownloadService : Service() {
         private const val NOTIFICATION_ID = 2001
         private const val COMPLETION_NOTIFICATION_ID = 2002
 
-        const val ACTION_START = "com.example.fvkli.action.START_DOWNLOAD"
-        const val ACTION_CANCEL = "com.example.fvkli.action.CANCEL_DOWNLOAD"
-        const val EXTRA_URL = "extra_url"
-        const val EXTRA_PLAYLIST_ID = "extra_playlist_id"
-        const val ACTION_START_IMPORT = "com.example.fvkli.action.START_IMPORT"
+        const val ACTION_ENSURE_RUNNING = "io.github.maxkunev.fvkli.action.ENSURE_DOWNLOADS"
+        const val ACTION_CANCEL_ALL = "io.github.maxkunev.fvkli.action.CANCEL_ALL_DOWNLOADS"
+        const val EXTRA_OPEN_DOWNLOADS = "extra_open_downloads"
 
-        @Volatile
-        private var pendingImportItems: List<ImportTrackRequest> = emptyList()
-
-        fun startImport(context: Context, items: List<ImportTrackRequest>) {
-            if (items.isEmpty()) return
-            pendingImportItems = items
+        fun ensureRunning(context: Context) {
             val intent = Intent(context, DownloadService::class.java).apply {
-                action = ACTION_START_IMPORT
+                action = ACTION_ENSURE_RUNNING
             }
             ContextCompat.startForegroundService(context, intent)
-        }
-        fun start(context: Context, url: String, targetPlaylistId: String? = null) {
-            val cleanUrl = url.trim()
-            if (cleanUrl.isBlank()) return
-            val intent = Intent(context, DownloadService::class.java).apply {
-                action = ACTION_START
-                putExtra(EXTRA_URL, cleanUrl)
-                targetPlaylistId?.takeIf { it.isNotBlank() }?.let {
-                    putExtra(EXTRA_PLAYLIST_ID, it)
-                }
-            }
-            ContextCompat.startForegroundService(context, intent)
-        }
-
-        fun cancel(context: Context) {
-            val intent = Intent(context, DownloadService::class.java).apply {
-                action = ACTION_CANCEL
-            }
-            context.startService(intent)
         }
     }
 }

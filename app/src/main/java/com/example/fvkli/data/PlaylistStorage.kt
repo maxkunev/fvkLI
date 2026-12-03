@@ -2,7 +2,10 @@ package com.example.fvkli.data
 
 import android.content.Context
 import android.net.Uri
+import com.example.fvkli.core.util.FileUtils
 import com.example.fvkli.models.Playlist
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -21,7 +24,11 @@ object PlaylistStorage {
             if (!exists()) mkdirs()
         }
 
-    fun loadPlaylists(context: Context): List<Playlist> {
+    suspend fun loadPlaylists(context: Context): List<Playlist> = withContext(Dispatchers.IO) {
+        loadPlaylistsSync(context)
+    }
+
+    fun loadPlaylistsSync(context: Context): List<Playlist> {
         val file = playlistsFile(context)
         if (!file.exists()) return emptyList()
 
@@ -33,7 +40,6 @@ object PlaylistStorage {
             val dir = coversDir(context)
             buildList {
                 for (i in 0 until array.length()) {
-
                     val obj = array.getJSONObject(i)
                     val hideAutoCover = obj.optBoolean("hideAutoCover", false)
                     val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
@@ -56,7 +62,11 @@ object PlaylistStorage {
         }.getOrDefault(emptyList())
     }
 
-    fun savePlaylists(context: Context, playlists: List<Playlist>) {
+    suspend fun savePlaylists(context: Context, playlists: List<Playlist>) = withContext(Dispatchers.IO) {
+        savePlaylistsSync(context, playlists)
+    }
+
+    fun savePlaylistsSync(context: Context, playlists: List<Playlist>) {
         val array = JSONArray()
         playlists.forEach { playlist ->
             val obj = JSONObject().apply {
@@ -71,14 +81,8 @@ object PlaylistStorage {
             array.put(obj)
         }
 
-        val target = playlistsFile(context)
-        val tmp = File(context.filesDir, "$PLAYLISTS_FILE.tmp")
         runCatching {
-            tmp.writeText(array.toString(2))
-            if (!tmp.renameTo(target)) {
-                target.writeText(array.toString(2))
-                tmp.delete()
-            }
+            FileUtils.atomicWriteText(playlistsFile(context), array.toString(2))
         }
     }
 
@@ -94,15 +98,25 @@ object PlaylistStorage {
         }
     }
 
-    fun createPlaylist(
-        hideAutoCover: Boolean = false,
+    suspend fun createPlaylist(
         context: Context,
         existing: List<Playlist>,
         name: String,
-        coverUri: Uri?
+        coverUri: Uri? = null,
+        hideAutoCover: Boolean = false
+    ): Pair<Playlist, List<Playlist>> = withContext(Dispatchers.IO) {
+        createPlaylistSync(context, existing, name, coverUri, hideAutoCover)
+    }
+
+    fun createPlaylistSync(
+        context: Context,
+        existing: List<Playlist>,
+        name: String,
+        coverUri: Uri? = null,
+        hideAutoCover: Boolean = false
     ): Pair<Playlist, List<Playlist>> {
         val id = UUID.randomUUID().toString()
-        val coverFile = coverUri?.let { saveCoverFromUri(context, id, it) }
+        val coverFile = coverUri?.let { saveCover(context, id, it) }
         val playlist = Playlist(
             id = id,
             name = name.trim(),
@@ -111,11 +125,11 @@ object PlaylistStorage {
             hideAutoCover = hideAutoCover && coverFile == null
         )
         val updated = existing + playlist
-        savePlaylists(context, updated)
+        savePlaylistsSync(context, updated)
         return playlist to updated
     }
 
-    fun updatePlaylist(
+    suspend fun updatePlaylist(
         context: Context,
         existing: List<Playlist>,
         playlistId: String,
@@ -123,7 +137,7 @@ object PlaylistStorage {
         newCoverUri: Uri? = null,
         removeCover: Boolean = false,
         restoreAutoCover: Boolean = false
-    ): List<Playlist> {
+    ): List<Playlist> = withContext(Dispatchers.IO) {
         val updated = existing.map { playlist ->
             if (playlist.id != playlistId) {
                 playlist
@@ -138,7 +152,7 @@ object PlaylistStorage {
                         null to false
                     }
                     newCoverUri != null -> {
-                        val saved = saveCoverFromUri(context, playlist.id, newCoverUri)
+                        val saved = saveCover(context, playlist.id, newCoverUri)
                         if (saved != null) {
                             playlist.coverFile?.delete()
                             saved to false
@@ -155,11 +169,19 @@ object PlaylistStorage {
                 )
             }
         }
-        savePlaylists(context, updated)
-        return updated
+        savePlaylistsSync(context, updated)
+        updated
     }
 
-    fun removePlaylistEntries(
+    suspend fun removePlaylistEntries(
+        context: Context,
+        existing: List<Playlist>,
+        playlistIds: Set<String>
+    ): List<Playlist> = withContext(Dispatchers.IO) {
+        removePlaylistEntriesSync(context, existing, playlistIds)
+    }
+
+    fun removePlaylistEntriesSync(
         context: Context,
         existing: List<Playlist>,
         playlistIds: Set<String>
@@ -170,11 +192,11 @@ object PlaylistStorage {
             .forEach { it.coverFile?.delete() }
 
         val updated = existing.filterNot { it.id in playlistIds }
-        savePlaylists(context, updated)
+        savePlaylistsSync(context, updated)
         return updated
     }
 
-    fun pruneEmptyPlaylists(
+    fun pruneEmptyPlaylistsSync(
         context: Context,
         playlists: List<Playlist>,
         nonEmptyPlaylistIds: Set<String>
@@ -185,18 +207,15 @@ object PlaylistStorage {
             .toSet()
 
         if (emptyIds.isEmpty()) return playlists
-        return removePlaylistEntries(context, playlists, emptyIds)
+        return removePlaylistEntriesSync(context, playlists, emptyIds)
     }
 
-    private fun saveCoverFromUri(context: Context, playlistId: String, uri: Uri): File? {
-        return runCatching {
-            val dest = File(coversDir(context), "${playlistId}_${System.currentTimeMillis()}.jpg")
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                dest.outputStream().use { output ->
-                    input.copyTo(output)
-                }
-            } ?: return null
-            dest
-        }.getOrNull()
+    private fun saveCover(context: Context, playlistId: String, uri: Uri): File? {
+        return FileUtils.saveCoverFromUri(
+            context = context,
+            targetDir = coversDir(context),
+            fileName = "${playlistId}_${System.currentTimeMillis()}.jpg",
+            uri = uri
+        )
     }
 }
