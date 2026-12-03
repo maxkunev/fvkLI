@@ -279,7 +279,7 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Track swipe left",
+                                text = "Left swipe",
                                 color = FvkColors.TextPrimary,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Medium
