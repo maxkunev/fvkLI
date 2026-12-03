@@ -25,6 +25,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.example.fvkli.data.DownloadQueueManager
 import com.example.fvkli.models.EnqueueResult
+import com.example.fvkli.data.UserPreferences
+import com.example.fvkli.models.TrackSwipeAction
 
 enum class LegalDoc(val title: String, val body: String) {
     PRIVACY(
@@ -58,7 +60,9 @@ data class SettingsUiState(
     val cacheBytes: Long = 0L,
     val activeLegalDoc: LegalDoc? = null,
     val exportPreview: ExportPreview? = null,
-    val importPreview: ImportPreview? = null
+    val importPreview: ImportPreview? = null,
+    val trackSwipeAction: TrackSwipeAction = TrackSwipeAction.NONE,
+    val showSwipeActionDialog: Boolean = false
 )
 
 sealed interface SettingsEvent {
@@ -72,13 +76,18 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     private val appContext = application.applicationContext
     private var pendingExportJson: String? = null
-
+    private val userPrefs = UserPreferences(appContext)
     private val _uiState = MutableStateFlow(
-        SettingsUiState(appVersion = resolveAppVersionLabel())
+        SettingsUiState(
+            appVersion = resolveAppVersionLabel(),
+            trackSwipeAction = userPrefs.trackSwipeAction
+        )
     )
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
 
     private val _events = MutableSharedFlow<SettingsEvent>(extraBufferCapacity = 8)
+
+
     val events: SharedFlow<SettingsEvent> = _events.asSharedFlow()
 
     fun onScreenVisibilityChanged(visible: Boolean) {
@@ -89,7 +98,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 it.copy(
                     activeLegalDoc = null,
                     exportPreview = null,
-                    importPreview = null
+                    importPreview = null,
+                    showSwipeActionDialog = false
                 )
             }
         }
@@ -117,6 +127,23 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun openSwipeActionDialog() {
+        _uiState.update { it.copy(showSwipeActionDialog = true) }
+    }
+
+    fun dismissSwipeActionDialog() {
+        _uiState.update { it.copy(showSwipeActionDialog = false) }
+    }
+
+    fun selectTrackSwipeAction(action: TrackSwipeAction) {
+        userPrefs.trackSwipeAction = action
+        _uiState.update {
+            it.copy(
+                trackSwipeAction = action,
+                showSwipeActionDialog = false
+            )
+        }
+    }
     fun openLegalDoc(doc: LegalDoc?) {
         _uiState.update { it.copy(activeLegalDoc = doc) }
     }

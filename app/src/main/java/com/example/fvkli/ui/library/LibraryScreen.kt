@@ -34,6 +34,7 @@ import com.example.fvkli.ui.library.playlist.PlaylistAnchor
 import com.example.fvkli.ui.library.playlist.PlaylistShelf
 import com.example.fvkli.ui.library.playlist.PlaylistShelfAnchor
 import com.example.fvkli.ui.theme.FvkColors
+import com.example.fvkli.ui.components.SwipeableTrackRow
 
 @Composable
 fun LibraryScreen(
@@ -60,6 +61,7 @@ fun LibraryScreen(
     onExpandPlaylists: (PlaylistShelfAnchor) -> Unit,
     onTrackClick: (Track) -> Unit,
     onTrackLongClick: (Track, TrackAnchor) -> Unit,
+    onTrackSwipeAction: (Track) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val fabBottomPadding by animateDpAsState(
@@ -166,15 +168,23 @@ fun LibraryScreen(
                                 fadeOutSpec = tween(300, easing = FastOutSlowInEasing)
                             )
                     ) {
-                        TrackItem(
-                            track = track,
-                            isCurrent = playbackState.currentTrackId == track.id,
-                            isPlaying = playbackState.isPlaying,
-                            isGrid = uiState.isGridView,
-                            isSelected = isSelected,
-                            onClick = { onTrackClick(track) },
-                            onLongClick = { anchor -> onTrackLongClick(track, anchor) }
-                        )
+                        SwipeableTrackRow(
+                            trackId = track.id,
+                            inPlaylist = track.playlistId != null,
+                            swipeAction = uiState.trackSwipeAction,
+                            enabled = !uiState.isGridView && !uiState.isSelectionMode,
+                            onSwipeTriggered = { onTrackSwipeAction(track) }
+                        ) {
+                            TrackItem(
+                                track = track,
+                                isCurrent = playbackState.currentTrackId == track.id,
+                                isPlaying = playbackState.isPlaying,
+                                isGrid = uiState.isGridView,
+                                isSelected = isSelected,
+                                onClick = { onTrackClick(track) },
+                                onLongClick = { anchor -> onTrackLongClick(track, anchor) }
+                            )
+                        }
                     }
                 }
             }

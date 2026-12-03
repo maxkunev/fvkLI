@@ -126,6 +126,7 @@ fun AppRoot(
             onExpandPlaylists = viewModel::openExpandedPlaylists,
             onTrackClick = viewModel::onTrackClick,
             onTrackLongClick = viewModel::onTrackLongClick,
+            onTrackSwipeAction = viewModel::onTrackSwipeAction,
             modifier = Modifier.blur(blurRadius)
         )
 

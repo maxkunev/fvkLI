@@ -7,6 +7,7 @@ import com.example.fvkli.models.Track
 import com.example.fvkli.ui.components.TrackAnchor
 import com.example.fvkli.ui.library.playlist.PlaylistAnchor
 import com.example.fvkli.ui.library.playlist.PlaylistShelfAnchor
+import com.example.fvkli.models.TrackSwipeAction
 
 sealed interface LibraryDialog {
     data object AddLink : LibraryDialog
@@ -47,6 +48,7 @@ data class LibraryUiState(
     val isGridView: Boolean = false,
     val sortOption: SortOption = SortOption.DATE,
     val sortAscending: Boolean = false,
+    val trackSwipeAction: TrackSwipeAction = TrackSwipeAction.NONE,
 
     val showSettingsScreen: Boolean = false,
     val showDownloadsScreen: Boolean = false,

@@ -16,6 +16,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -74,6 +75,15 @@ import com.example.fvkli.ui.components.ImportLibraryDialog
 import com.example.fvkli.ui.components.common.DarkDialog
 import com.example.fvkli.ui.theme.FvkColors
 import kotlinx.coroutines.launch
+import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.rounded.SwipeLeft
+import androidx.compose.foundation.layout.Arrangement
+import com.example.fvkli.models.TrackSwipeAction
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material.icons.rounded.Check
+
+
 
 @Composable
 fun SettingsScreen(
@@ -245,6 +255,52 @@ fun SettingsScreen(
 
                 Spacer(modifier = Modifier.height(20.dp))
 
+                SettingsSectionTitle("Gestures")
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = FvkColors.SurfaceCard,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(onClick = viewModel::openSwipeActionDialog)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SwipeLeft,
+                            contentDescription = null,
+                            tint = FvkColors.TextPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Track swipe left",
+                                color = FvkColors.TextPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = uiState.trackSwipeAction.label,
+                                color = FvkColors.TextMuted,
+                                fontSize = 12.sp
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = FvkColors.TextMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
+
                 SettingsSectionTitle("Legal")
                 SettingsCard {
                     SettingsRow(
@@ -336,6 +392,14 @@ fun SettingsScreen(
                 )
             }
         }
+    }
+
+    if (uiState.showSwipeActionDialog) {
+        TrackSwipeActionDialog(
+            selected = uiState.trackSwipeAction,
+            onDismiss = viewModel::dismissSwipeActionDialog,
+            onSelect = viewModel::selectTrackSwipeAction
+        )
     }
 
     uiState.exportPreview?.let { preview ->
@@ -452,5 +516,82 @@ private fun openUrl(context: Context, url: String) {
         context.startActivity(intent)
     }.onFailure {
         Toast.makeText(context, "No browser found", Toast.LENGTH_SHORT).show()
+    }
+}
+
+@Composable
+private fun TrackSwipeActionDialog(
+    selected: TrackSwipeAction,
+    onDismiss: () -> Unit,
+    onSelect: (TrackSwipeAction) -> Unit
+) {
+    DarkDialog(
+        onDismissRequest = onDismiss,
+        title = "Track swipe left",
+        confirmText = "Close",
+        confirmColor = FvkColors.TextSecondary,
+        dismissText = null,
+        cornerRadius = 20.dp,
+        onConfirm = onDismiss
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            TrackSwipeAction.entries.forEach { action ->
+                val isSelected = action == selected
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isSelected) FvkColors.SurfaceSelected else FvkColors.SurfaceElevated,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onSelect(action) }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = action.label,
+                                color = if (isSelected) FvkColors.Accent else FvkColors.TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = action.description,
+                                color = FvkColors.TextMuted,
+                                fontSize = 12.sp
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(if (isSelected) FvkColors.Accent else Color.Transparent)
+                                .border(
+                                    width = 1.5.dp,
+                                    color = if (isSelected) FvkColors.Accent else Color.White.copy(alpha = 0.45f),
+                                    shape = CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = Color.Black,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

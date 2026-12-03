@@ -27,6 +27,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.example.fvkli.models.TrackSwipeAction
+import kotlinx.coroutines.flow.filterNotNull
 
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -40,7 +42,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         LibraryUiState(
             isGridView = userPrefs.isGridView,
             sortOption = userPrefs.sortOption,
-            sortAscending = userPrefs.sortAscending
+            sortAscending = userPrefs.sortAscending,
+            trackSwipeAction = userPrefs.trackSwipeAction
         )
     )
     val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
@@ -53,6 +56,13 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     init {
         viewModelScope.launch {
             DownloadQueueManager.initialize(appContext)
+        }
+        viewModelScope.launch {
+            UserPreferences.trackSwipeActionFlow
+                .filterNotNull()
+                .collect { action ->
+                    updateState { it.copy(trackSwipeAction = action) }
+                }
         }
         refreshLibrary()
         observeDownloads()
@@ -240,6 +250,24 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun onTrackLongClick(track: Track, anchor: TrackAnchor) {
         if (!_uiState.value.isSelectionMode) {
             updateState { it.copy(contextMenuTrack = track, contextMenuAnchor = anchor) }
+        }
+    }
+    fun onTrackSwipeAction(track: Track) {
+        val state = _uiState.value
+        if (state.isSelectionMode || state.isGridView) return
+
+        when (state.trackSwipeAction) {
+            TrackSwipeAction.NONE -> Unit
+            TrackSwipeAction.DELETE -> openDeleteTrackDialog(track)
+            TrackSwipeAction.SHARE -> shareTrack(track)
+            TrackSwipeAction.PLAYLIST -> {
+                if (track.playlistId != null) {
+                    requestRemoveFromPlaylist(track)
+                } else {
+                    openPlaylistPicker(listOf(track.id))
+                }
+            }
+            TrackSwipeAction.EDIT -> openEditTrackDialog(track)
         }
     }
 
