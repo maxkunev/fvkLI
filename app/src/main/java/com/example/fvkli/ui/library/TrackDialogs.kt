@@ -31,18 +31,25 @@ import com.example.fvkli.ui.theme.FvkColors
 import com.example.fvkli.ui.theme.fvkOutlinedTextFieldColors
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.mutableLongStateOf
+import com.example.fvkli.ui.components.TrackTrimSection
 
 @Composable
 fun EditTrackDialog(
     track: Track?,
     onDismiss: () -> Unit,
-    onSave: (track: Track, newArtist: String, newTitle: String, newCoverUri: Uri?, removeCover: Boolean) -> Unit
+    onSave: (track: Track, artist: String, title: String, coverUri: Uri?, removeCover: Boolean, trimStartMs: Long, trimEndMs: Long?) -> Unit
 ) {
     track?.let { selectedTrack ->
         var newArtist by remember(selectedTrack.id) { mutableStateOf(selectedTrack.artist) }
         var newTitle by remember(selectedTrack.id) { mutableStateOf(selectedTrack.title) }
         var pickedCoverUri by remember(selectedTrack.id) { mutableStateOf<Uri?>(null) }
         var removeCover by remember(selectedTrack.id) { mutableStateOf(false) }
+
+        var trimStartMs by remember(selectedTrack.id) { mutableLongStateOf(selectedTrack.trimStartMs) }
+        var trimEndMs by remember(selectedTrack.id) { mutableStateOf(selectedTrack.trimEndMs) }
 
         val existingCoverExists = remember(selectedTrack.coverFile) {
             selectedTrack.coverFile?.exists() == true
@@ -64,7 +71,7 @@ fun EditTrackDialog(
             onDismissRequest = onDismiss,
             title = "Edit track",
             confirmText = "Save",
-            onConfirm = { onSave(selectedTrack, newArtist, newTitle, pickedCoverUri, removeCover) }
+            onConfirm = { onSave(selectedTrack, newArtist, newTitle, pickedCoverUri, removeCover, trimStartMs, trimEndMs) }
         ) {
             Column(
                 modifier = Modifier
@@ -124,6 +131,17 @@ fun EditTrackDialog(
                     singleLine = true,
                     colors = fieldColors,
                     modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+
+                TrackTrimSection(
+                    track = selectedTrack,
+                    trimStartMs = trimStartMs,
+                    trimEndMs = trimEndMs,
+                    onTrimChange = { start, end ->
+                        trimStartMs = start
+                        trimEndMs = end
+                    }
                 )
             }
         }

@@ -46,6 +46,15 @@ import coil.compose.AsyncImage
 import com.example.fvkli.models.Track
 import com.example.fvkli.ui.components.common.SelectionCheckBadge
 import com.example.fvkli.ui.theme.FvkColors
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.compositeOver
 
 data class TrackAnchor(
     val x: Float = 0f,
@@ -61,8 +70,10 @@ fun TrackItem(
     isPlaying: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    playlistLabel: String? = null,
     isGrid: Boolean = false,
     isSelected: Boolean = false,
+    isHighlighted: Boolean = false,
     onLongClick: ((TrackAnchor) -> Unit)? = null,
     isElevated: Boolean = false
 ) {
@@ -81,10 +92,24 @@ fun TrackItem(
         isGrid -> FvkColors.SurfaceCard
         else -> FvkColors.Background
     }
+    val highlightAlpha by animateFloatAsState(
+        targetValue = if (isHighlighted) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (isHighlighted) 260 else 650,
+            easing = FastOutSlowInEasing
+        ),
+        label = "trackHighlight"
+    )
+
+    val surfaceColor = if (highlightAlpha > 0.001f) {
+        Color.White.copy(alpha = 0.14f * highlightAlpha).compositeOver(bgColor)
+    } else {
+        bgColor
+    }
 
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = bgColor,
+        color = surfaceColor,
         shadowElevation = if (isElevated) 14.dp else 0.dp,
         modifier = modifier
             .fillMaxWidth()
@@ -183,12 +208,11 @@ fun TrackItem(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = track.artist,
-                    color = FvkColors.TextSecondary,
+                TrackSubtitle(
+                    artist = track.artist,
+                    playlistLabel = playlistLabel,
                     fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    maxPlaylistWidthDp = 76
                 )
             }
         } else {
@@ -252,15 +276,68 @@ fun TrackItem(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = track.artist,
-                        color = FvkColors.TextSecondary,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    TrackSubtitle(
+                        artist = track.artist,
+                        playlistLabel = playlistLabel,
+                        fontSize = 12.sp,
+                        maxPlaylistWidthDp = 76
                     )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TrackSubtitle(
+    artist: String,
+    playlistLabel: String?,
+    fontSize: TextUnit,
+    maxPlaylistWidthDp: Int
+) {
+    if (playlistLabel.isNullOrBlank()) {
+        Text(
+            text = artist,
+            color = FvkColors.TextSecondary,
+            fontSize = fontSize,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        return
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = artist,
+            color = FvkColors.TextSecondary,
+            fontSize = fontSize,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
+        )
+        Text(
+            text = " · ",
+            color = FvkColors.TextMuted,
+            fontSize = fontSize,
+            maxLines = 1
+        )
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+            contentDescription = null,
+            tint = FvkColors.TextMuted,
+            modifier = Modifier.size(if (fontSize.value >= 13f) 14.dp else 12.dp)
+        )
+        Spacer(modifier = Modifier.width(3.dp))
+        Text(
+            text = playlistLabel,
+            color = FvkColors.TextMuted,
+            fontSize = fontSize,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = maxPlaylistWidthDp.dp)
+        )
     }
 }

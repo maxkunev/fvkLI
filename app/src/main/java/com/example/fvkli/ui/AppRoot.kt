@@ -37,6 +37,7 @@ import com.example.fvkli.ui.library.playlist.PlaylistExpandedGridOverlay
 import com.example.fvkli.ui.player.PlayerScreen
 import com.example.fvkli.ui.settings.SettingsScreen
 import kotlinx.coroutines.launch
+import com.example.fvkli.ui.search.SearchScreen
 
 @Composable
 fun AppRoot(
@@ -52,11 +53,11 @@ fun AppRoot(
     var fabOffset by remember { mutableStateOf(Offset.Zero) }
     var sortButtonOffset by remember { mutableStateOf(Offset.Zero) }
 
-    val filePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            viewModel.importLocalFile(uri)
+    val localFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.importLocalFiles(uris)
         }
     }
 
@@ -118,7 +119,9 @@ fun AppRoot(
             },
             onShareSelectedTracks = viewModel::shareSelectedTracks,
             onDeleteSelectedTracks = viewModel::openBatchDeleteTracksDialog,
+            onSearchClick = viewModel::onSearchClick,
             onOpenSettings = { viewModel.setSettingsVisible(true) },
+            onToggleShowAllTracks = viewModel::setShowAllTracks,
             onFabClick = { viewModel.setAddMenuVisible(true) },
             onDownloadBadgeClick = { viewModel.setDownloadsVisible(true) },
             onPlaylistClick = { viewModel.onPlaylistClick(it) },
@@ -127,6 +130,7 @@ fun AppRoot(
             onTrackClick = viewModel::onTrackClick,
             onTrackLongClick = viewModel::onTrackLongClick,
             onTrackSwipeAction = viewModel::onTrackSwipeAction,
+            onScrollRequestConsumed = viewModel::consumeScrollToTrackRequest,
             modifier = Modifier.blur(blurRadius)
         )
 
@@ -138,11 +142,14 @@ fun AppRoot(
             MiniPlayer(
                 track = currentTrack,
                 isPlaying = playbackState.isPlaying,
+                isShuffleEnabled = playbackState.shuffleEnabled,
+                isRepeatOneEnabled = playbackState.repeatOneEnabled,
+                playbackSpeed = playbackState.playbackSpeed,
                 onClick = { viewModel.setPlayerVisible(true) },
                 onPrevious = { AudioPlayer.previous() },
                 onPlayPause = { AudioPlayer.togglePlayPause() },
                 onNext = { AudioPlayer.next() },
-                onCloseClick = { AudioPlayer.stopAndClear() }
+                onCloseClick = viewModel::stopPlayback
             )
         }
 
@@ -150,7 +157,10 @@ fun AppRoot(
             track = uiState.contextMenuTrack,
             anchor = uiState.contextMenuAnchor,
             isGrid = uiState.isGridView,
-            isCurrent = playbackState.currentTrackId == uiState.contextMenuTrack?.id,
+            isCurrent = uiState.isTrackCurrentInCurrentView(
+                trackId = uiState.contextMenuTrack?.id,
+                playingTrackId = playbackState.currentTrackId
+            ),
             isPlaying = playbackState.isPlaying,
             onDismiss = viewModel::dismissTrackContextMenu,
             onSelect = viewModel::startTrackSelection,
@@ -168,7 +178,7 @@ fun AppRoot(
             onDismiss = { viewModel.setAddMenuVisible(false) },
             onFromLinkClick = viewModel::openAddLinkDialog,
             onFromDeviceClick = {
-                filePickerLauncher.launch(arrayOf("audio/*", "video/*"))
+                localFilePicker.launch(arrayOf("audio/*", "video/*"))
             },
             onDownloadsClick = { viewModel.setDownloadsVisible(true) }
         )
@@ -185,7 +195,7 @@ fun AppRoot(
         PlaylistExpandedGridOverlay(
             visible = uiState.showExpandedPlaylists && uiState.activePlaylist == null,
             playlists = uiState.playlists,
-            playingPlaylistId = currentTrack?.playlistId,
+            playingPlaylistId = uiState.resolvePlayingPlaylistId(currentTrack),
             isPlaying = playbackState.isPlaying,
             tracksByPlaylist = uiState.tracksByPlaylist,
             anchor = uiState.expandedPlaylistsAnchor,
@@ -203,7 +213,7 @@ fun AppRoot(
         PlaylistContextMenuOverlay(
             playlist = uiState.contextMenuPlaylist,
             isCurrent = uiState.contextMenuPlaylist != null &&
-                    currentTrack?.playlistId == uiState.contextMenuPlaylist?.id,
+                    uiState.resolvePlayingPlaylistId(currentTrack) == uiState.contextMenuPlaylist?.id,
             isPlaying = playbackState.isPlaying,
             playlistTracks = uiState.contextMenuPlaylist
                 ?.let { uiState.tracksByPlaylist[it.id].orEmpty() }
@@ -218,10 +228,10 @@ fun AppRoot(
         )
 
         currentTrack?.let { track ->
-            val previousTrack = AudioPlayer.getPreviousTrackId()?.let { id ->
+            val previousTrack = playbackState.previousTrackId?.let { id ->
                 uiState.tracks.find { it.id == id }
             }
-            val nextTrack = AudioPlayer.getNextTrackId()?.let { id ->
+            val nextTrack = playbackState.nextTrackId?.let { id ->
                 uiState.tracks.find { it.id == id }
             }
 
@@ -231,9 +241,15 @@ fun AppRoot(
                 previousTrack = previousTrack,
                 nextTrack = nextTrack,
                 isPlaying = playbackState.isPlaying,
+                isShuffleEnabled = playbackState.shuffleEnabled,
+                isRepeatOneEnabled = playbackState.repeatOneEnabled,
+                playbackSpeed = playbackState.playbackSpeed,
                 onPrevious = { AudioPlayer.previous() },
                 onPlayPause = { AudioPlayer.togglePlayPause() },
                 onNext = { AudioPlayer.next() },
+                onToggleShuffle = { AudioPlayer.toggleShuffle() },
+                onToggleRepeatOne = { AudioPlayer.toggleRepeatOne() },
+                onPlaybackSpeedChange = viewModel::setCurrentTrackPlaybackSpeed,
                 onEdit = viewModel::openEditTrackDialog,
                 onAddOrMoveToPlaylist = { viewModel.openPlaylistPicker(listOf(it.id)) },
                 onRemoveFromPlaylist = viewModel::requestRemoveFromPlaylist,
@@ -250,6 +266,19 @@ fun AppRoot(
             onDismissCompletedTask = viewModel::cancelOrRemoveDownloadTask,
             onClearCompleted = viewModel::clearCompletedDownloads,
             onClose = { viewModel.setDownloadsVisible(false) }
+        )
+
+        SearchScreen(
+            visible = uiState.showSearchScreen,
+            tracks = uiState.tracks,
+            playlists = uiState.playlists,
+            tracksByPlaylist = uiState.tracksByPlaylist,
+            currentTrackId = playbackState.currentTrackId,
+            playingPlaylistId = uiState.resolvePlayingPlaylistId(currentTrack),
+            isPlaying = playbackState.isPlaying,
+            onTrackSelect = viewModel::onSearchTrackSelected,
+            onPlaylistSelect = viewModel::onSearchPlaylistSelected,
+            onClose = { viewModel.setSearchVisible(false) }
         )
 
         SettingsScreen(

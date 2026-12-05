@@ -10,5 +10,9 @@ data class Track(
     val coverFile: File? = null,
     val playlistId: String? = null,
     val sourceUrl: String? = null,
-    val createdAt: Long = 0L
+    val fileHash: String? = null,
+    val createdAt: Long = 0L,
+    val playbackSpeed: Float = 1f,
+    val trimStartMs: Long = 0L,
+    val trimEndMs: Long? = null
 )

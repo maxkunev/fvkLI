@@ -1,5 +1,6 @@
 package com.example.fvkli.ui.library.playlist
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +38,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.example.fvkli.models.Playlist
 import com.example.fvkli.models.Track
+import com.example.fvkli.ui.components.LibraryScopeToggle
 import com.example.fvkli.ui.theme.FvkColors
 import kotlin.math.roundToInt
 
@@ -44,11 +46,13 @@ import kotlin.math.roundToInt
 fun PlaylistShelf(
     playlists: List<Playlist>,
     tracksByPlaylist: Map<String, List<Track>>,
+    showAllTracks: Boolean,
     isPlaylistSelectionMode: Boolean,
     selectedPlaylistIds: Set<String>,
     dimmed: Boolean,
     playingPlaylistId: String? = null,
     isPlaying: Boolean = false,
+    onShowAllTracksChange: (Boolean) -> Unit,
     onPlaylistClick: (Playlist) -> Unit,
     onPlaylistLongClick: (Playlist, PlaylistAnchor) -> Unit,
     onExpandGrid: (PlaylistShelfAnchor) -> Unit,
@@ -118,15 +122,21 @@ fun PlaylistShelf(
             }
         }
 
-        if (hasOverflow) {
-            Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(26.dp)
-                    .padding(horizontal = shelfHorizontalInset)
-            ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(28.dp)
+                .padding(horizontal = shelfHorizontalInset)
+        ) {
+            LibraryScopeToggle(
+                showAllTracks = showAllTracks,
+                onShowAllTracksChange = onShowAllTracksChange,
+                modifier = Modifier.align(Alignment.CenterStart)
+            )
+
+            if (hasOverflow) {
                 Row(
                     modifier = Modifier.align(Alignment.Center),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -147,32 +157,31 @@ fun PlaylistShelf(
 
                 Surface(
                     onClick = { onExpandGrid(shelfAnchor) },
-                    shape = RoundedCornerShape(10.dp),
-                    color = FvkColors.SurfaceItem,
+                    shape = RoundedCornerShape(50),
+                    color = FvkColors.SurfaceElevated,
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
                     modifier = Modifier.align(Alignment.CenterEnd)
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(34.dp)
-                            .height(22.dp),
+                            .width(36.dp)
+                            .height(28.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.KeyboardArrowDown,
                             contentDescription = "Expand playlists",
-                            tint = FvkColors.TextPrimary.copy(alpha = 0.8f),
+                            tint = FvkColors.TextPrimary.copy(alpha = 0.85f),
                             modifier = Modifier.size(18.dp)
                         )
                     }
                 }
             }
-        } else {
-            Spacer(modifier = Modifier.height(4.dp))
         }
 
         HorizontalDivider(
             color = FvkColors.DividerSubtle,
-            modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)
+            modifier = Modifier.padding(top = 8.dp, bottom = 6.dp)
         )
     }
 }

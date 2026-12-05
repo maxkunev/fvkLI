@@ -50,12 +50,30 @@ object LibraryRepository {
         newArtist: String,
         newTitle: String,
         newCoverUri: Uri? = null,
-        removeCover: Boolean = false
+        removeCover: Boolean = false,
+        trimStartMs: Long = 0L,
+        trimEndMs: Long? = null
     ): LibrarySnapshot = withContext(Dispatchers.IO) {
-        TrackStorage.updateTrackMeta(context, id, newArtist, newTitle, newCoverUri, removeCover)
+        TrackStorage.updateTrackMeta(
+            context = context,
+            id = id,
+            newArtist = newArtist,
+            newTitle = newTitle,
+            newCoverUri = newCoverUri,
+            removeCover = removeCover,
+            trimStartMs = trimStartMs,
+            trimEndMs = trimEndMs
+        )
         loadLibrarySync(context)
     }
 
+    suspend fun updateTrackPlaybackSpeed(
+        context: Context,
+        id: String,
+        speed: Float
+    ) = withContext(Dispatchers.IO) {
+        TrackStorage.updateTrackPlaybackSpeedSync(context, id, speed)
+    }
     suspend fun assignTracksToPlaylist(
         context: Context,
         trackIds: Collection<String>,

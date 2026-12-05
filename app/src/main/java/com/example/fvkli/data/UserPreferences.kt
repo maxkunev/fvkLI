@@ -20,7 +20,9 @@ class UserPreferences(context: Context) {
 
     var sortOption: SortOption
         get() = runCatching {
-            SortOption.valueOf(prefs.getString(KEY_SORT_OPTION, SortOption.DATE.name) ?: SortOption.DATE.name)
+            SortOption.valueOf(
+                prefs.getString(KEY_SORT_OPTION, SortOption.DATE.name) ?: SortOption.DATE.name
+            )
         }.getOrDefault(SortOption.DATE)
         set(value) = prefs.edit().putString(KEY_SORT_OPTION, value.name).apply()
 
@@ -40,12 +42,60 @@ class UserPreferences(context: Context) {
             _trackSwipeActionFlow.value = value
         }
 
+    var shuffleEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SHUFFLE_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_SHUFFLE_ENABLED, value).apply()
+
+    var repeatOneEnabled: Boolean
+        get() = prefs.getBoolean(KEY_REPEAT_ONE_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_REPEAT_ONE_ENABLED, value).apply()
+
+    var lastTrackId: String?
+        get() = prefs.getString(KEY_LAST_TRACK_ID, null)
+        set(value) = prefs.edit().putString(KEY_LAST_TRACK_ID, value).apply()
+
+    var lastPositionMs: Long
+        get() = prefs.getLong(KEY_LAST_POSITION_MS, 0L).coerceAtLeast(0L)
+        set(value) = prefs.edit().putLong(KEY_LAST_POSITION_MS, value.coerceAtLeast(0L)).apply()
+
+    val lastScopeType: String?
+        get() = prefs.getString(KEY_LAST_SCOPE_TYPE, null)
+
+    val lastScopePlaylistId: String?
+        get() = prefs.getString(KEY_LAST_SCOPE_PLAYLIST_ID, null)
+
+    fun saveLastPlaybackScope(type: String, playlistId: String?) {
+        prefs.edit()
+            .putString(KEY_LAST_SCOPE_TYPE, type)
+            .putString(KEY_LAST_SCOPE_PLAYLIST_ID, playlistId)
+            .apply()
+    }
+
+    fun clearLastPlaybackSession() {
+        prefs.edit()
+            .remove(KEY_LAST_TRACK_ID)
+            .remove(KEY_LAST_POSITION_MS)
+            .remove(KEY_LAST_SCOPE_TYPE)
+            .remove(KEY_LAST_SCOPE_PLAYLIST_ID)
+            .apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "fvkli_prefs"
         private const val KEY_IS_GRID_VIEW = "is_grid_view"
         private const val KEY_SORT_OPTION = "sort_option"
         private const val KEY_SORT_ASCENDING = "sort_ascending"
         private const val KEY_TRACK_SWIPE_ACTION = "track_swipe_action"
+        private const val KEY_SHUFFLE_ENABLED = "shuffle_enabled"
+        private const val KEY_REPEAT_ONE_ENABLED = "repeat_one_enabled"
+        private const val KEY_LAST_TRACK_ID = "last_track_id"
+        private const val KEY_LAST_POSITION_MS = "last_position_ms"
+        private const val KEY_LAST_SCOPE_TYPE = "last_scope_type"
+        private const val KEY_LAST_SCOPE_PLAYLIST_ID = "last_scope_playlist_id"
+
+        const val SCOPE_LOOSE = "LOOSE"
+        const val SCOPE_ALL = "ALL"
+        const val SCOPE_PLAYLIST = "PLAYLIST"
 
         private val _trackSwipeActionFlow = MutableStateFlow<TrackSwipeAction?>(null)
         val trackSwipeActionFlow: StateFlow<TrackSwipeAction?> = _trackSwipeActionFlow.asStateFlow()
