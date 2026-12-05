@@ -4,16 +4,21 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -46,6 +51,8 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistRemove
+import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
@@ -72,10 +79,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -94,7 +103,13 @@ import com.example.fvkli.ui.components.common.FloatingMenuRow
 import com.example.fvkli.ui.theme.FvkColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import androidx.compose.ui.text.style.TextAlign
+import com.example.fvkli.ui.components.common.PlaybackIcons
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+private val SPEED_PRESETS = listOf(0.75f, 1.0f, 1.5f, 2.0f)
 
 @Composable
 fun PlayerScreen(
@@ -103,9 +118,15 @@ fun PlayerScreen(
     previousTrack: Track? = null,
     nextTrack: Track? = null,
     isPlaying: Boolean,
+    isShuffleEnabled: Boolean,
+    isRepeatOneEnabled: Boolean,
+    playbackSpeed: Float,
     onPrevious: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
+    onToggleShuffle: () -> Unit,
+    onToggleRepeatOne: () -> Unit,
+    onPlaybackSpeedChange: (Float, Boolean) -> Unit,
     onEdit: (Track) -> Unit = {},
     onAddOrMoveToPlaylist: (Track) -> Unit = {},
     onRemoveFromPlaylist: (Track) -> Unit = {},
@@ -116,6 +137,7 @@ fun PlayerScreen(
     val density = LocalDensity.current
     val expandProgress = remember { Animatable(0f) }
     var showMoreMenu by remember { mutableStateOf(false) }
+    var showSpeedPopup by remember { mutableStateOf(false) }
 
     var displayedTrack by remember { mutableStateOf(track) }
     if (track != null) {
@@ -124,6 +146,7 @@ fun PlayerScreen(
 
     LaunchedEffect(visible) {
         showMoreMenu = false
+        showSpeedPopup = false
         if (visible) {
             expandProgress.animateTo(
                 targetValue = 1f,
@@ -140,6 +163,7 @@ fun PlayerScreen(
 
     fun triggerClose() {
         showMoreMenu = false
+        showSpeedPopup = false
         scope.launch {
             expandProgress.animateTo(
                 targetValue = 0f,
@@ -149,7 +173,7 @@ fun PlayerScreen(
         }
     }
 
-    if (visible && !showMoreMenu) {
+    if (visible && !showMoreMenu && !showSpeedPopup) {
         BackHandler(onBack = ::triggerClose)
     }
 
@@ -174,6 +198,7 @@ fun PlayerScreen(
 
     LaunchedEffect(activeTrack.id) {
         showMoreMenu = false
+        showSpeedPopup = false
         offsetX.snapTo(0f)
         settledTrackId = activeTrack.id
     }
@@ -183,15 +208,21 @@ fun PlayerScreen(
     var isDragging by remember { mutableStateOf(false) }
     var dragPosition by remember { mutableFloatStateOf(0f) }
 
-    // Одноразовая синхронизация при открытии или смене трека (даже на паузе)
-    LaunchedEffect(visible, activeTrack.id) {
-        if (visible && !isDragging) {
-            positionMs = AudioPlayer.getCurrentPosition()
-            durationMs = AudioPlayer.getDuration()
+    LaunchedEffect(visible, activeTrack.id, activeTrack.trimStartMs, activeTrack.trimEndMs) {
+        if (!visible) return@LaunchedEffect
+        val previousDuration = durationMs
+        repeat(20) { attempt ->
+            if (!isDragging) {
+                positionMs = AudioPlayer.getCurrentPosition()
+                durationMs = AudioPlayer.getDuration()
+            }
+            if (durationMs > 0L && (durationMs != previousDuration || attempt >= 5)) {
+                return@LaunchedEffect
+            }
+            delay(100L)
         }
     }
 
-    // Периодический опрос только во время реального воспроизведения и видимого экрана
     LaunchedEffect(visible, activeTrack.id, isPlaying) {
         if (!visible || !isPlaying) return@LaunchedEffect
         while (true) {
@@ -211,9 +242,11 @@ fun PlayerScreen(
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        var sheetBottomY by remember { mutableFloatStateOf(0f) }
+        var modesRowTopY by remember { mutableFloatStateOf(0f) }
         val maxTravelPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
         val compactHeight = maxHeight < 640.dp
-        val maxCoverByHeight = (maxHeight * if (compactHeight) 0.36f else 0.44f).coerceIn(120.dp, 380.dp)
+        val maxCoverByHeight = (maxHeight * if (compactHeight) 0.34f else 0.42f).coerceIn(120.dp, 360.dp)
 
         Box(
             modifier = Modifier
@@ -235,6 +268,7 @@ fun PlayerScreen(
                     }
                 }
                 .background(FvkColors.Background)
+                .onGloballyPositioned { sheetBottomY = it.boundsInWindow().bottom }
                 .pointerInput(Unit) {}
                 .pointerInput(maxTravelPx) {
                     detectVerticalDragGestures(
@@ -379,7 +413,7 @@ fun PlayerScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.weight(0.55f))
+                Spacer(modifier = Modifier.weight(0.5f))
 
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                     val sideCoverAlpha = if (p >= 0.995f && activeOffsetX != 0f) 1f else 0f
@@ -462,7 +496,7 @@ fun PlayerScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(if (compactHeight) 14.dp else 34.dp))
+                Spacer(modifier = Modifier.height(if (compactHeight) 12.dp else 28.dp))
 
                 Column(
                     modifier = Modifier
@@ -486,7 +520,7 @@ fun PlayerScreen(
                         overflow = TextOverflow.Ellipsis
                     )
 
-                    Spacer(modifier = Modifier.height(if (compactHeight) 10.dp else 22.dp))
+                    Spacer(modifier = Modifier.height(if (compactHeight) 8.dp else 18.dp))
 
                     Slider(
                         value = sliderValue,
@@ -524,7 +558,7 @@ fun PlayerScreen(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(if (compactHeight) 10.dp else 22.dp))
+                    Spacer(modifier = Modifier.height(if (compactHeight) 8.dp else 18.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -571,9 +605,70 @@ fun PlayerScreen(
                             )
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(if (compactHeight) 14.dp else 24.dp))
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onGloballyPositioned { modesRowTopY = it.boundsInWindow().top },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PlaybackModesRow(
+                            isShuffleEnabled = isShuffleEnabled,
+                            isRepeatOneEnabled = isRepeatOneEnabled,
+                            playbackSpeed = playbackSpeed,
+                            isSpeedPopupOpen = showSpeedPopup,
+                            onToggleShuffle = onToggleShuffle,
+                            onToggleRepeatOne = onToggleRepeatOne,
+                            onSpeedClick = { showSpeedPopup = true },
+                            onSpeedReset = { onPlaybackSpeedChange(1f, true) }
+                        )
+                    }
                 }
 
-                Spacer(modifier = Modifier.weight(1f))
+                Spacer(modifier = Modifier.weight(0.75f))
+            }
+
+            AnimatedVisibility(
+                visible = showSpeedPopup,
+                enter = fadeIn(tween(160)) + scaleIn(tween(180), initialScale = 0.94f),
+                exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.94f)
+            ) {
+                BackHandler { showSpeedPopup = false }
+                val bottomClearanceDp = if (sheetBottomY > modesRowTopY && modesRowTopY > 0f) {
+                    with(density) { (sheetBottomY - modesRowTopY).toDp() } + 16.dp
+                } else {
+                    if (compactHeight) 118.dp else 156.dp
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Black.copy(alpha = 0.45f),
+                                0.78f to Color.Black.copy(alpha = 0.32f),
+                                1f to Color.Black.copy(alpha = 0.08f)
+                            )
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { showSpeedPopup = false }
+                        ),
+                    contentAlignment = Alignment.BottomCenter
+                ) {
+                    SpeedControlPopup(
+                        speed = playbackSpeed,
+                        onSpeedChange = { value, persist -> onPlaybackSpeedChange(value, persist) },
+                        modifier = Modifier.padding(
+                            start = 24.dp,
+                            end = 24.dp,
+                            bottom = bottomClearanceDp
+                        )
+                    )
+                }
             }
 
             AnimatedVisibility(
@@ -633,6 +728,283 @@ fun PlayerScreen(
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PlaybackModesRow(
+    isShuffleEnabled: Boolean,
+    isRepeatOneEnabled: Boolean,
+    playbackSpeed: Float,
+    isSpeedPopupOpen: Boolean,
+    onToggleShuffle: () -> Unit,
+    onToggleRepeatOne: () -> Unit,
+    onSpeedClick: () -> Unit,
+    onSpeedReset: () -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val itemShape = remember { RoundedCornerShape(12.dp) }
+    val isCustomSpeed = abs(playbackSpeed - 1f) > 0.01f
+
+    val shuffleTint by animateColorAsState(
+        targetValue = if (isShuffleEnabled) FvkColors.Accent else Color.White.copy(alpha = 0.65f),
+        animationSpec = tween(160),
+        label = "shuffleTint"
+    )
+    val speedTint by animateColorAsState(
+        targetValue = if (isCustomSpeed || isSpeedPopupOpen) FvkColors.Accent else Color.White.copy(alpha = 0.72f),
+        animationSpec = tween(160),
+        label = "speedTint"
+    )
+    val speedOpenBg by animateColorAsState(
+        targetValue = if (isSpeedPopupOpen) FvkColors.Accent.copy(alpha = 0.16f) else Color.Transparent,
+        animationSpec = tween(160),
+        label = "speedOpenBg"
+    )
+    val repeatTint by animateColorAsState(
+        targetValue = if (isRepeatOneEnabled) FvkColors.Accent else Color.White.copy(alpha = 0.65f),
+        animationSpec = tween(160),
+        label = "repeatTint"
+    )
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(28.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(itemShape)
+                .clickable {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggleShuffle()
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = PlaybackIcons.Shuffle,
+                contentDescription = "Shuffle",
+                tint = shuffleTint,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .widthIn(min = 52.dp)
+                .height(44.dp)
+                .clip(itemShape)
+                .background(speedOpenBg)
+                .combinedClickable(
+                    onClick = onSpeedClick,
+                    onLongClick = {
+                        if (isCustomSpeed) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onSpeedReset()
+                        }
+                    }
+                )
+                .padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = formatPlaybackSpeed(playbackSpeed),
+                color = speedTint,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(itemShape)
+                .clickable {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggleRepeatOne()
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = PlaybackIcons.Repeat,
+                contentDescription = "Repeat one",
+                tint = repeatTint,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpeedControlPopup(
+    speed: Float,
+    onSpeedChange: (Float, Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptic = LocalHapticFeedback.current
+    var sliderSpeed by remember(speed) { mutableFloatStateOf(speed) }
+    val isCustom = abs(sliderSpeed - 1f) > 0.01f
+
+    val resetColor by animateColorAsState(
+        targetValue = if (isCustom) FvkColors.TextSecondary else FvkColors.TextMuted.copy(alpha = 0.35f),
+        animationSpec = tween(150),
+        label = "resetColor"
+    )
+
+    FloatingMenuCard(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Playback speed",
+                    color = FvkColors.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "Reset",
+                        color = resetColor,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = isCustom) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                sliderSpeed = 1f
+                                onSpeedChange(1f, true)
+                            }
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                    )
+
+                    Text(
+                        text = formatPlaybackSpeed(sliderSpeed),
+                        color = if (isCustom) FvkColors.Accent else FvkColors.TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.End
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Slider(
+                value = sliderSpeed,
+                onValueChange = { raw ->
+                    val snapped = AudioPlayer.sanitizeSpeed(raw)
+                    if (abs(snapped - sliderSpeed) >= 0.049f) {
+                        sliderSpeed = snapped
+                        onSpeedChange(snapped, false)
+                    }
+                },
+                onValueChangeFinished = {
+                    onSpeedChange(sliderSpeed, true)
+                },
+                valueRange = AudioPlayer.MIN_SPEED..AudioPlayer.MAX_SPEED,
+                modifier = Modifier.fillMaxWidth(),
+                colors = SliderDefaults.colors(
+                    thumbColor = FvkColors.TextPrimary,
+                    activeTrackColor = FvkColors.Accent,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.16f)
+                )
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("0.5x", color = FvkColors.TextMuted, fontSize = 11.sp)
+                Text("1x", color = FvkColors.TextMuted, fontSize = 11.sp)
+                Text("4x", color = FvkColors.TextMuted, fontSize = 11.sp)
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            PresetSpeedRow(
+                presets = SPEED_PRESETS,
+                currentSpeed = sliderSpeed,
+                onSelect = { preset ->
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    sliderSpeed = preset
+                    onSpeedChange(preset, true)
+                }
+            )
+        }
+    }
+}
+@Composable
+private fun PresetSpeedRow(
+    presets: List<Float>,
+    currentSpeed: Float,
+    onSelect: (Float) -> Unit
+) {
+    val chipShape = remember { RoundedCornerShape(10.dp) }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        presets.forEach { preset ->
+            val selected = abs(currentSpeed - preset) < 0.01f
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(34.dp)
+                    .clip(chipShape)
+                    .background(
+                        if (selected) FvkColors.Accent.copy(alpha = 0.22f)
+                        else Color.White.copy(alpha = 0.07f)
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = if (selected) FvkColors.Accent.copy(alpha = 0.55f)
+                        else Color.White.copy(alpha = 0.08f),
+                        shape = chipShape
+                    )
+                    .clickable { onSelect(preset) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = formatPlaybackSpeed(preset),
+                    color = if (selected) FvkColors.Accent else FvkColors.TextPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+private fun formatPlaybackSpeed(speed: Float): String {
+    val hundredths = (speed * 100f).roundToInt()
+    val whole = hundredths / 100
+    val frac = hundredths % 100
+    return when {
+        frac == 0 -> "${whole}x"
+        frac % 10 == 0 -> "${whole}.${frac / 10}x"
+        else -> "${whole}.${frac.toString().padStart(2, '0')}x"
     }
 }
 

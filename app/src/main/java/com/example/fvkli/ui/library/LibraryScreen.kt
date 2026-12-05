@@ -35,6 +35,13 @@ import com.example.fvkli.ui.library.playlist.PlaylistShelf
 import com.example.fvkli.ui.library.playlist.PlaylistShelfAnchor
 import com.example.fvkli.ui.theme.FvkColors
 import com.example.fvkli.ui.components.SwipeableTrackRow
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import kotlinx.coroutines.delay
+import kotlin.math.abs
 
 @Composable
 fun LibraryScreen(
@@ -53,7 +60,9 @@ fun LibraryScreen(
     onAddOrMoveSelectedTracks: () -> Unit,
     onShareSelectedTracks: () -> Unit,
     onDeleteSelectedTracks: () -> Unit,
+    onSearchClick: () -> Unit,
     onOpenSettings: () -> Unit,
+    onToggleShowAllTracks: (Boolean) -> Unit,
     onFabClick: () -> Unit,
     onDownloadBadgeClick: () -> Unit,
     onPlaylistClick: (Playlist) -> Unit,
@@ -62,6 +71,8 @@ fun LibraryScreen(
     onTrackClick: (Track) -> Unit,
     onTrackLongClick: (Track, TrackAnchor) -> Unit,
     onTrackSwipeAction: (Track) -> Unit,
+    onScrollRequestConsumed: () -> Unit,
+
     modifier: Modifier = Modifier
 ) {
     val fabBottomPadding by animateDpAsState(
@@ -69,8 +80,24 @@ fun LibraryScreen(
         animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
         label = "fabBottomPadding"
     )
-
+    val playlistNamesById = remember(uiState.playlists) {
+        uiState.playlists.associate { it.id to it.name }
+    }
     val hideDownloadBadge = uiState.isSelectionMode || uiState.showDownloadsScreen
+
+    val gridState = rememberLazyGridState()
+
+    LaunchedEffect(uiState.scrollToTrackRequest) {
+        val targetId = uiState.scrollToTrackRequest?.first ?: return@LaunchedEffect
+        val trackIndex = uiState.sortedTracks.indexOfFirst { it.id == targetId }
+        if (trackIndex >= 0) {
+            delay(150L)
+            val hasShelf = uiState.activePlaylist == null && uiState.playlists.isNotEmpty()
+            val gridIndex = if (hasShelf) trackIndex + 1 else trackIndex
+            gridState.smoothScrollToIndex(gridIndex)
+        }
+        onScrollRequestConsumed()
+    }
 
     Scaffold(
         modifier = modifier,
@@ -116,6 +143,7 @@ fun LibraryScreen(
                 onAddOrMoveSelectedTracks = onAddOrMoveSelectedTracks,
                 onShareSelectedTracks = onShareSelectedTracks,
                 onDeleteSelectedTracks = onDeleteSelectedTracks,
+                onSearchClick = onSearchClick,
                 onOpenSettings = onOpenSettings
             )
 
@@ -132,7 +160,8 @@ fun LibraryScreen(
                     .weight(1f),
                 contentPadding = PaddingValues(bottom = if (currentTrack != null) 144.dp else 88.dp),
                 verticalArrangement = Arrangement.spacedBy(if (uiState.isGridView) 10.dp else 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                state = gridState
             ) {
                 if (uiState.activePlaylist == null && uiState.playlists.isNotEmpty()) {
                     item(
@@ -141,12 +170,14 @@ fun LibraryScreen(
                     ) {
                         PlaylistShelf(
                             playlists = uiState.playlists,
-                            playingPlaylistId = currentTrack?.playlistId,
+                            playingPlaylistId = uiState.resolvePlayingPlaylistId(currentTrack),
                             isPlaying = playbackState.isPlaying,
                             tracksByPlaylist = uiState.tracksByPlaylist,
+                            showAllTracks = uiState.showAllTracks,
                             isPlaylistSelectionMode = uiState.isPlaylistSelectionMode,
                             selectedPlaylistIds = uiState.selectedPlaylistIds,
                             dimmed = uiState.isTrackSelectionMode,
+                            onShowAllTracksChange = onToggleShowAllTracks,
                             onPlaylistClick = onPlaylistClick,
                             onPlaylistLongClick = onPlaylistLongClick,
                             onExpandGrid = onExpandPlaylists
@@ -156,7 +187,11 @@ fun LibraryScreen(
 
                 items(uiState.sortedTracks, key = { it.id }) { track ->
                     val isSelected = track.id in uiState.selectedTrackIds
-
+                    val playlistLabel = if (uiState.activePlaylist == null && uiState.showAllTracks) {
+                        track.playlistId?.let { playlistNamesById[it] }
+                    } else {
+                        null
+                    }
                     Box(
                         modifier = Modifier
                             .graphicsLayer {
@@ -177,17 +212,95 @@ fun LibraryScreen(
                         ) {
                             TrackItem(
                                 track = track,
-                                isCurrent = playbackState.currentTrackId == track.id,
+                                isCurrent = uiState.isTrackCurrentInCurrentView(track.id, playbackState.currentTrackId),
                                 isPlaying = playbackState.isPlaying,
+                                playlistLabel = playlistLabel,
                                 isGrid = uiState.isGridView,
                                 isSelected = isSelected,
                                 onClick = { onTrackClick(track) },
-                                onLongClick = { anchor -> onTrackLongClick(track, anchor) }
+                                onLongClick = { anchor -> onTrackLongClick(track, anchor) },
+                                isHighlighted = uiState.highlightedTrackId == track.id
                             )
                         }
                     }
                 }
             }
         }
+    }
+}
+
+private suspend fun LazyGridState.smoothScrollToIndex(targetIndex: Int) {
+    val viewportHeight = layoutInfo.viewportSize.height
+    if (viewportHeight <= 0) {
+        animateScrollToItem(targetIndex)
+        return
+    }
+
+    val targetOffset = (viewportHeight * 0.28f).toInt()
+
+    val visibleItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIndex }
+    if (visibleItem != null) {
+        val delta = (visibleItem.offset.y - targetOffset).toFloat()
+        val canMove = (delta > 0f && canScrollForward) || (delta < 0f && canScrollBackward)
+        if (canMove && abs(delta) > 6f) {
+            animateScrollBy(
+                value = delta,
+                animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing)
+            )
+        }
+        return
+    }
+
+    val firstVisible = layoutInfo.visibleItemsInfo.firstOrNull()
+    if (firstVisible == null) {
+        animateScrollToItem(targetIndex, -targetOffset)
+        return
+    }
+
+    val distance = targetIndex - firstVisible.index
+    if (abs(distance) > 18) {
+        val lastIdx = (layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+        val preJump = if (distance > 0) {
+            (targetIndex - 10).coerceAtLeast(0)
+        } else {
+            (targetIndex + 10).coerceAtMost(lastIdx)
+        }
+        scrollToItem(preJump)
+    }
+
+    val sampleItems = layoutInfo.visibleItemsInfo.filter { it.size.height < viewportHeight / 2 }
+    val avgRowHeight = sampleItems
+        .map { it.size.height }
+        .average()
+        .takeIf { !it.isNaN() && it > 0.0 }
+        ?.toFloat() ?: 180f
+
+    val columns = sampleItems
+        .groupBy { it.offset.y }
+        .values
+        .maxOfOrNull { it.size }
+        ?.coerceAtLeast(1) ?: 1
+
+    val currentFirst = layoutInfo.visibleItemsInfo.firstOrNull()?.index ?: 0
+    val rowDiff = (targetIndex - currentFirst) / columns.toFloat()
+    val estimatedDelta = rowDiff * avgRowHeight - targetOffset
+
+    animateScrollBy(
+        value = estimatedDelta,
+        animationSpec = tween(durationMillis = 560, easing = FastOutSlowInEasing)
+    )
+
+    val settledItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIndex }
+    if (settledItem != null) {
+        val correction = (settledItem.offset.y - targetOffset).toFloat()
+        val canMove = (correction > 0f && canScrollForward) || (correction < 0f && canScrollBackward)
+        if (canMove && abs(correction) > 12f) {
+            animateScrollBy(
+                value = correction,
+                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+            )
+        }
+    } else {
+        animateScrollToItem(targetIndex, -targetOffset)
     }
 }

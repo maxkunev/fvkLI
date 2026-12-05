@@ -35,6 +35,11 @@ sealed interface LibraryEvent {
     data class ShareTracks(val tracks: List<Track>) : LibraryEvent
 }
 
+sealed interface PlaybackScope {
+    data object LooseTracks : PlaybackScope
+    data object AllTracks : PlaybackScope
+    data class Playlist(val playlistId: String) : PlaybackScope
+}
 data class LibraryUiState(
     val tracks: List<Track> = emptyList(),
     val playlists: List<Playlist> = emptyList(),
@@ -42,6 +47,8 @@ data class LibraryUiState(
     val sortedTracks: List<Track> = emptyList(),
 
     val activePlaylistId: String? = null,
+    val showAllTracks: Boolean = false,
+    val playbackScope: PlaybackScope = PlaybackScope.LooseTracks,
     val selectedTrackIds: Set<String> = emptySet(),
     val selectedPlaylistIds: Set<String> = emptySet(),
 
@@ -52,6 +59,7 @@ data class LibraryUiState(
 
     val showSettingsScreen: Boolean = false,
     val showDownloadsScreen: Boolean = false,
+    val showSearchScreen: Boolean = false,
     val showPlayerScreen: Boolean = false,
     val showExpandedPlaylists: Boolean = false,
     val expandedPlaylistsAnchor: PlaylistShelfAnchor = PlaylistShelfAnchor(),
@@ -66,13 +74,35 @@ data class LibraryUiState(
 
     val activeDialog: LibraryDialog? = null,
     val addLinkUrl: String = "",
-    val downloadTargetPlaylistId: String? = null
+    val downloadTargetPlaylistId: String? = null,
+
+    val highlightedTrackId: String? = null,
+    val scrollToTrackRequest: Pair<String, Long>? = null,
 ) {
     val activePlaylist: Playlist?
         get() = playlists.find { it.id == activePlaylistId }
 
+    fun resolvePlayingPlaylistId(currentTrack: Track?): String? {
+        if (currentTrack == null) return null
+        return (playbackScope as? PlaybackScope.Playlist)
+            ?.playlistId
+            ?.takeIf { it == currentTrack.playlistId }
+    }
     val isTrackSelectionMode: Boolean
         get() = selectedTrackIds.isNotEmpty()
+
+    val currentViewScope: PlaybackScope
+        get() = when {
+            activePlaylistId != null -> PlaybackScope.Playlist(activePlaylistId)
+            showAllTracks -> PlaybackScope.AllTracks
+            else -> PlaybackScope.LooseTracks
+        }
+
+    fun isTrackCurrentInCurrentView(trackId: String?, playingTrackId: String?): Boolean {
+        return trackId != null &&
+                playingTrackId == trackId &&
+                currentViewScope == playbackScope
+    }
 
     val isPlaylistSelectionMode: Boolean
         get() = selectedPlaylistIds.isNotEmpty()

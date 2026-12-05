@@ -11,6 +11,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.fvkli.MainActivity
 import com.example.fvkli.R
+import com.example.fvkli.data.UserPreferences
 
 class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
@@ -26,8 +27,13 @@ class PlaybackService : MediaSessionService() {
             }
         setMediaNotificationProvider(notificationProvider)
 
+        val prefs = UserPreferences(this)
+        val repeatOne = prefs.repeatOneEnabled
+        val shuffle = !repeatOne && prefs.shuffleEnabled
+
         val player = ExoPlayer.Builder(this).build().apply {
-            repeatMode = Player.REPEAT_MODE_ALL
+            repeatMode = if (repeatOne) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_ALL
+            shuffleModeEnabled = shuffle
         }
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP

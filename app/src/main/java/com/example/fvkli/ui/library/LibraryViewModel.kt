@@ -29,12 +29,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import com.example.fvkli.models.TrackSwipeAction
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
 
     private val appContext = application.applicationContext
     private val userPrefs = UserPreferences(appContext)
 
+    private var highlightJob: Job? = null
     val playbackState: StateFlow<PlaybackState> = AudioPlayer.playbackState
     val downloadQueueState: StateFlow<DownloadQueueState> = DownloadQueueManager.state
 
@@ -52,8 +55,17 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     val events: SharedFlow<LibraryEvent> = _events.asSharedFlow()
 
     private var lastHandledTick = 0
+    private var hasLoadedLibrary = false
+    private var hasRestoredSession = false
 
     init {
+        viewModelScope.launch {
+            AudioPlayer.playbackState.collect { pb ->
+                if (pb.isConnected && hasLoadedLibrary && !hasRestoredSession) {
+                    restoreSessionIfNeeded()
+                }
+            }
+        }
         viewModelScope.launch {
             DownloadQueueManager.initialize(appContext)
         }
@@ -85,6 +97,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             val tracksChanged = next.tracks !== prev.tracks
             val viewChanged = tracksChanged ||
                     next.activePlaylistId != prev.activePlaylistId ||
+                    next.showAllTracks != prev.showAllTracks ||
                     next.sortOption != prev.sortOption ||
                     next.sortAscending != prev.sortAscending
 
@@ -96,7 +109,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 } else {
                     next.tracksByPlaylist
                 }
-                val filtered = next.tracks.filter { it.playlistId == next.activePlaylistId }
+                val filtered = when {
+                    next.activePlaylistId != null ->
+                        next.tracks.filter { it.playlistId == next.activePlaylistId }
+                    next.showAllTracks ->
+                        next.tracks
+                    else ->
+                        next.tracks.filter { it.playlistId == null }
+                }
                 next.copy(
                     tracksByPlaylist = byPlaylist,
                     sortedTracks = sortTrackList(filtered, next.sortOption, next.sortAscending)
@@ -126,12 +146,21 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         updateState { state ->
             val keepActivePlaylist = state.activePlaylistId != null &&
                     snapshot.playlists.any { it.id == state.activePlaylistId }
-
+            val validPlaybackScope = when (val scope = state.playbackScope) {
+                is PlaybackScope.Playlist -> if (snapshot.playlists.any { it.id == scope.playlistId }) {
+                    scope
+                } else {
+                    PlaybackScope.LooseTracks
+                }
+                else -> scope
+            }
             state.copy(
                 tracks = snapshot.tracks,
                 playlists = snapshot.playlists,
                 activePlaylistId = if (keepActivePlaylist) state.activePlaylistId else null,
+                showAllTracks = if (snapshot.playlists.isEmpty()) false else state.showAllTracks,
                 showExpandedPlaylists = if (snapshot.playlists.size <= 3) false else state.showExpandedPlaylists,
+                playbackScope = validPlaybackScope,
                 selectedTrackIds = state.selectedTrackIds.filter { id ->
                     snapshot.tracks.any { it.id == id }
                 }.toSet(),
@@ -140,19 +169,35 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 }.toSet()
             )
         }
-        syncQueueWithCurrentOrder()
+        AudioPlayer.syncTrackSpeeds(snapshot.tracks)
+        hasLoadedLibrary = true
+        if (playbackState.value.isConnected && !hasRestoredSession) {
+            restoreSessionIfNeeded()
+        } else {
+            syncQueueWithCurrentOrder()
+        }
     }
 
     private fun syncQueueWithCurrentOrder() {
         val state = _uiState.value
         val curId = playbackState.value.currentTrackId ?: return
         val playing = state.tracks.find { it.id == curId } ?: return
-        val isolatedScope = sortTrackList(
-            list = state.tracks.filter { it.playlistId == playing.playlistId },
+        val scopeTracks = when (val scope = state.playbackScope) {
+            PlaybackScope.AllTracks -> state.tracks
+            PlaybackScope.LooseTracks -> state.tracks.filter { it.playlistId == null }
+            is PlaybackScope.Playlist -> state.tracks.filter { it.playlistId == scope.playlistId }
+        }
+        val effectiveTracks = if (scopeTracks.any { it.id == curId }) {
+            scopeTracks
+        } else {
+            state.tracks.filter { it.playlistId == playing.playlistId }
+        }
+        val sortedScope = sortTrackList(
+            list = effectiveTracks,
             option = state.sortOption,
             ascending = state.sortAscending
         )
-        AudioPlayer.updateQueueAroundCurrent(isolatedScope)
+        AudioPlayer.updateQueueAroundCurrent(sortedScope)
     }
 
     fun refreshLibrary() {
@@ -212,7 +257,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             showSortMenu = false,
             showExpandedPlaylists = false,
             activeDialog = null,
-            showDownloadsScreen = true
+            showDownloadsScreen = true,
+            showSearchScreen = false
         )
     }
 
@@ -230,7 +276,6 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         it.copy(selectedTrackIds = emptySet(), selectedPlaylistIds = emptySet())
     }
 
-    // --- Клики и контекстные меню ---
 
     fun onTrackClick(track: Track) {
         val state = _uiState.value
@@ -243,7 +288,20 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             }
             updateState { it.copy(selectedTrackIds = next) }
         } else {
-            AudioPlayer.playFromList(state.sortedTracks, track)
+            val scope = state.currentViewScope
+            val isSameTrackDifferentScope =
+                playbackState.value.currentTrackId == track.id && scope != state.playbackScope
+
+            updateState { it.copy(playbackScope = scope) }
+            persistPlaybackScope(scope)
+            if (isSameTrackDifferentScope) {
+                AudioPlayer.updateQueueAroundCurrent(state.sortedTracks)
+                if (!playbackState.value.isPlaying) {
+                    AudioPlayer.togglePlayPause()
+                }
+            } else {
+                AudioPlayer.playFromList(state.sortedTracks, track)
+            }
         }
     }
 
@@ -394,22 +452,53 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 showExpandedPlaylists = false,
                 activeDialog = LibraryDialog.AddLink,
                 addLinkUrl = sharedUrl,
-                downloadTargetPlaylistId = it.activePlaylistId
+                downloadTargetPlaylistId = it.activePlaylistId,
+                showSearchScreen = false
             )
         }
     }
 
-    fun importLocalFile(uri: Uri) {
+    fun importLocalFiles(uris: List<Uri>) {
+        if (uris.isEmpty()) return
         val targetPlaylistId = _uiState.value.activePlaylistId
+
         viewModelScope.launch {
-            LocalMediaImporter.importLocalFile(appContext, uri, targetPlaylistId)
-                .onSuccess {
-                    refreshLibrary()
-                    emitToast("Track added!")
+            if (uris.size > 1) {
+                emitToast("Importing ${uris.size} files...")
+            }
+
+            val result = LocalMediaImporter.importLocalFiles(
+                context = appContext,
+                uris = uris,
+                targetPlaylistId = targetPlaylistId
+            )
+
+            if (result.addedCount > 0) {
+                refreshLibrary()
+            }
+
+            val message = when {
+                uris.size == 1 -> when {
+                    result.addedCount == 1 -> "Track added!"
+                    result.duplicateCount == 1 -> "Already in library"
+                    else -> "Error: ${result.firstError ?: "Failed to import"}"
                 }
-                .onFailure { err ->
-                    emitToast("Error: ${err.localizedMessage}")
-                }
+                result.addedCount == 0 && result.duplicateCount > 0 && result.failedCount == 0 ->
+                    "All ${result.duplicateCount} files are already in library"
+                result.addedCount > 0 && result.duplicateCount == 0 && result.failedCount == 0 ->
+                    "Added ${result.addedCount} tracks"
+                result.addedCount > 0 && result.duplicateCount > 0 && result.failedCount == 0 ->
+                    "Added ${result.addedCount} tracks (${result.duplicateCount} already in library)"
+                result.addedCount > 0 && result.duplicateCount == 0 && result.failedCount > 0 ->
+                    "Added ${result.addedCount} tracks, ${result.failedCount} failed"
+                result.addedCount > 0 ->
+                    "Added ${result.addedCount}, skipped ${result.duplicateCount}, ${result.failedCount} failed"
+                result.duplicateCount > 0 && result.failedCount > 0 ->
+                    "Skipped ${result.duplicateCount} duplicates, ${result.failedCount} failed"
+                else ->
+                    "Failed to import ${result.failedCount} files"
+            }
+            emitToast(message)
         }
     }
 
@@ -464,7 +553,6 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    // --- Шаринг ---
 
     fun shareTrack(track: Track) = emitShare(listOf(track))
 
@@ -486,15 +574,17 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         emitShare(toShare)
     }
 
-    // --- Мутации треков и плейлистов ---
 
     fun saveTrackEdits(
         track: Track,
         newArtist: String,
         newTitle: String,
         newCoverUri: Uri?,
-        removeCover: Boolean
+        removeCover: Boolean,
+        trimStartMs: Long = track.trimStartMs,
+        trimEndMs: Long? = track.trimEndMs
     ) {
+        val trimChanged = trimStartMs != track.trimStartMs || trimEndMs != track.trimEndMs
         updateState { it.copy(activeDialog = null) }
         viewModelScope.launch {
             val snapshot = LibraryRepository.updateTrackMeta(
@@ -503,10 +593,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 newArtist = newArtist,
                 newTitle = newTitle,
                 newCoverUri = newCoverUri,
-                removeCover = removeCover
+                removeCover = removeCover,
+                trimStartMs = trimStartMs,
+                trimEndMs = trimEndMs
             )
             applyLibrarySnapshot(snapshot)
-            snapshot.tracks.find { it.id == track.id }?.let { AudioPlayer.updateTrackInQueue(it) }
+            snapshot.tracks.find { it.id == track.id }?.let {
+                AudioPlayer.updateTrackInQueue(it, resetPositionIfCurrent = trimChanged)
+            }
         }
     }
 
@@ -691,6 +785,151 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun setShowAllTracks(showAll: Boolean) {
+        if (_uiState.value.isSelectionMode) return
+        updateState { it.copy(showAllTracks = showAll) }
+    }
+
+    fun onSearchClick() {
+        if (_uiState.value.isSelectionMode) return
+        updateState {
+            it.copy(
+                showAddMenu = false,
+                showSortMenu = false,
+                showExpandedPlaylists = false,
+                showSearchScreen = true
+            )
+        }
+    }
+
+    fun setSearchVisible(visible: Boolean) = updateState {
+        it.copy(showSearchScreen = visible)
+    }
+
+    fun onSearchPlaylistSelected(playlist: Playlist) {
+        updateState {
+            it.copy(
+                showSearchScreen = false,
+                activePlaylistId = playlist.id
+            )
+        }
+    }
+
+    fun onSearchTrackSelected(track: Track) {
+        val state = _uiState.value
+        val targetPlaylistId = track.playlistId?.takeIf { pId ->
+            state.playlists.any { it.id == pId }
+        }
+
+        updateState {
+            it.copy(
+                showSearchScreen = false,
+                activePlaylistId = targetPlaylistId,
+                highlightedTrackId = track.id,
+                scrollToTrackRequest = track.id to System.currentTimeMillis()
+            )
+        }
+
+        highlightJob?.cancel()
+        highlightJob = viewModelScope.launch {
+            delay(1400L)
+            updateState {
+                if (it.highlightedTrackId == track.id) it.copy(highlightedTrackId = null) else it
+            }
+        }
+    }
+    private fun persistPlaybackScope(scope: PlaybackScope) {
+        when (scope) {
+            PlaybackScope.LooseTracks -> userPrefs.saveLastPlaybackScope(UserPreferences.SCOPE_LOOSE, null)
+            PlaybackScope.AllTracks -> userPrefs.saveLastPlaybackScope(UserPreferences.SCOPE_ALL, null)
+            is PlaybackScope.Playlist -> userPrefs.saveLastPlaybackScope(
+                UserPreferences.SCOPE_PLAYLIST,
+                scope.playlistId
+            )
+        }
+    }
+
+    private fun restoreSessionIfNeeded() {
+        if (hasRestoredSession) return
+        hasRestoredSession = true
+
+        val state = _uiState.value
+        val liveTrackId = playbackState.value.currentTrackId
+
+        fun resolveSavedScope(track: Track): PlaybackScope {
+            return when (userPrefs.lastScopeType) {
+                UserPreferences.SCOPE_ALL -> PlaybackScope.AllTracks
+                UserPreferences.SCOPE_PLAYLIST -> {
+                    val pId = userPrefs.lastScopePlaylistId
+                    if (pId != null && state.playlists.any { it.id == pId } && track.playlistId == pId) {
+                        PlaybackScope.Playlist(pId)
+                    } else {
+                        track.playlistId?.let { PlaybackScope.Playlist(it) } ?: PlaybackScope.LooseTracks
+                    }
+                }
+                UserPreferences.SCOPE_LOOSE -> {
+                    if (track.playlistId == null) PlaybackScope.LooseTracks else PlaybackScope.AllTracks
+                }
+                else -> track.playlistId?.let { PlaybackScope.Playlist(it) } ?: PlaybackScope.LooseTracks
+            }
+        }
+
+        if (liveTrackId != null) {
+            val liveTrack = state.tracks.find { it.id == liveTrackId } ?: return
+            val restoredScope = resolveSavedScope(liveTrack)
+            updateState { it.copy(playbackScope = restoredScope) }
+            return
+        }
+
+        val savedTrackId = userPrefs.lastTrackId ?: return
+        val savedTrack = state.tracks.find { it.id == savedTrackId }
+        if (savedTrack == null) {
+            userPrefs.clearLastPlaybackSession()
+            return
+        }
+
+        val restoredScope = resolveSavedScope(savedTrack)
+        val scopeTracks = when (restoredScope) {
+            PlaybackScope.AllTracks -> state.tracks
+            PlaybackScope.LooseTracks -> state.tracks.filter { it.playlistId == null }
+            is PlaybackScope.Playlist -> state.tracks.filter { it.playlistId == restoredScope.playlistId }
+        }
+        val sortedScope = sortTrackList(scopeTracks, state.sortOption, state.sortAscending)
+
+        updateState { it.copy(playbackScope = restoredScope) }
+        AudioPlayer.restoreSession(
+            tracks = sortedScope,
+            track = savedTrack,
+            positionMs = userPrefs.lastPositionMs
+        )
+    }
+
+    fun setCurrentTrackPlaybackSpeed(speed: Float, persist: Boolean) {
+        val trackId = playbackState.value.currentTrackId ?: return
+        val clamped = AudioPlayer.sanitizeSpeed(speed)
+        AudioPlayer.setCurrentTrackSpeed(trackId, clamped)
+
+        if (persist) {
+            updateState { state ->
+                state.copy(
+                    tracks = state.tracks.map {
+                        if (it.id == trackId) it.copy(playbackSpeed = clamped) else it
+                    }
+                )
+            }
+            viewModelScope.launch {
+                LibraryRepository.updateTrackPlaybackSpeed(appContext, trackId, clamped)
+            }
+        }
+    }
+
+    fun stopPlayback() {
+        AudioPlayer.stopAndClear()
+        updateState { it.copy(playbackScope = PlaybackScope.LooseTracks) }
+    }
+    fun consumeScrollToTrackRequest() = updateState {
+        it.copy(scrollToTrackRequest = null)
+    }
     fun confirmDisbandPlaylist(target: Playlist) {
         val existingPlaylists = _uiState.value.playlists
         updateState { it.copy(activeDialog = null) }

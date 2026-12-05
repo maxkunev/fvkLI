@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import com.example.fvkli.R
 import com.example.fvkli.models.Playlist
 import com.example.fvkli.ui.theme.FvkColors
+import androidx.compose.material.icons.rounded.Search
 
 @Composable
 fun LibraryTopBar(
@@ -58,6 +59,7 @@ fun LibraryTopBar(
     onAddOrMoveSelectedTracks: () -> Unit,
     onShareSelectedTracks: () -> Unit,
     onDeleteSelectedTracks: () -> Unit,
+    onSearchClick: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -195,16 +197,30 @@ fun LibraryTopBar(
             }
 
             else -> {
-                IconButton(
-                    onClick = onOpenSettings,
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Settings,
-                        contentDescription = "Settings",
-                        tint = FvkColors.TextPrimary,
-                        modifier = Modifier.size(24.dp)
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onSearchClick,
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = "Search",
+                            tint = FvkColors.TextPrimary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "Settings",
+                            tint = FvkColors.TextPrimary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                 }
             }
         }

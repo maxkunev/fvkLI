@@ -9,6 +9,8 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
+import com.example.fvkli.core.util.TrackMetadataParser
+
 
 object TrackStorage {
     val audioExtensions = setOf("m4a", "mp3", "opus", "webm", "ogg", "aac", "wav", "flac", "mp4", "mkv")
@@ -21,21 +23,8 @@ object TrackStorage {
         "${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}"
 
     fun parseArtistAndTitle(rawTitle: String, fallbackArtist: String): Pair<String, String> {
-        val clean = rawTitle.trim()
-        val separators = listOf(" - ", " — ", " – ", " | ", ": ")
-        for (sep in separators) {
-            if (clean.contains(sep)) {
-                val parts = clean.split(sep, limit = 2)
-                return parts[0].trim() to parts[1].trim()
-            }
-        }
-
-        val words = clean.split(" ", limit = 2)
-        return if (words.size == 2) {
-            words[0].trim() to words[1].trim()
-        } else {
-            fallbackArtist.ifBlank { "Unknown" } to clean.ifBlank { "Untitled" }
-        }
+        val parsed = TrackMetadataParser.parseDownloaded(rawTitle, fallbackArtist)
+        return parsed.artist to parsed.title
     }
 
     private fun readMetaJson(dir: File, id: String): JSONObject {
@@ -57,8 +46,13 @@ object TrackStorage {
         createdAt: Long = System.currentTimeMillis(),
         playlistId: String? = null,
         sourceUrl: String? = null,
-        coverFileName: String? = null
+        coverFileName: String? = null,
+        fileHash: String? = null,
+        playbackSpeed: Float = 1f,
+        trimStartMs: Long = 0L,
+        trimEndMs: Long? = null
     ) {
+
         val meta = JSONObject().apply {
             put("artist", artist)
             put("title", title)
@@ -66,10 +60,17 @@ object TrackStorage {
             playlistId?.takeIf { it.isNotBlank() }?.let { put("playlistId", it) }
             sourceUrl?.takeIf { it.isNotBlank() }?.let { put("sourceUrl", it) }
             coverFileName?.takeIf { it.isNotBlank() }?.let { put("coverFileName", it) }
+            fileHash?.takeIf { it.isNotBlank() }?.let { put("fileHash", it) }
+            if (kotlin.math.abs(playbackSpeed - 1f) > 0.01f) {
+                put("playbackSpeed", playbackSpeed.coerceIn(0.5f, 4.0f).toDouble())
+            }
+            val safeStart = trimStartMs.coerceAtLeast(0L)
+            val safeEnd = trimEndMs?.takeIf { it > safeStart }
+            if (safeStart > 0L) put("trimStartMs", safeStart)
+            if (safeEnd != null) put("trimEndMs", safeEnd)
         }
         FileUtils.atomicWriteText(File(dir, "$id.json"), meta.toString())
     }
-
     private fun deleteTrackCovers(dir: File, id: String, excludeFileName: String? = null) {
         dir.listFiles()?.forEach { file ->
             if (file.name == excludeFileName) return@forEach
@@ -89,6 +90,7 @@ object TrackStorage {
         val dir = getTracksDir(context)
         val allFiles = dir.listFiles() ?: return emptyList()
 
+
         return allFiles
             .filter { it.extension.lowercase() in audioExtensions }
             .map { file ->
@@ -100,6 +102,11 @@ object TrackStorage {
                 var sourceUrl: String? = null
                 var coverFileName: String? = null
                 var createdAt = 0L
+                var fileHash: String? = null
+                var playbackSpeed = 1f
+                var trimStartMs = 0L
+                var trimEndMs: Long? = null
+
 
                 if (metaFile.exists()) {
                     runCatching {
@@ -110,6 +117,17 @@ object TrackStorage {
                         sourceUrl = json.optNullableString("sourceUrl")
                         coverFileName = json.optNullableString("coverFileName")
                         createdAt = json.optLong("createdAt", 0L)
+                        fileHash = json.optNullableString("fileHash")
+                        playbackSpeed = json.optDouble("playbackSpeed", 1.0)
+                            .toFloat()
+                            .coerceIn(0.5f, 4.0f)
+                        trimStartMs = json.optLong("trimStartMs", 0L).coerceAtLeast(0L)
+                        trimEndMs = if (json.has("trimEndMs") && !json.isNull("trimEndMs")) {
+                            json.optLong("trimEndMs", 0L).takeIf { it > trimStartMs }
+                        } else {
+                            null
+                        }
+
                     }
                 }
 
@@ -130,7 +148,11 @@ object TrackStorage {
                     coverFile = coverFile,
                     playlistId = playlistId,
                     sourceUrl = sourceUrl,
-                    createdAt = createdAt
+                    fileHash = fileHash,
+                    createdAt = createdAt,
+                    playbackSpeed = playbackSpeed,
+                    trimStartMs = trimStartMs,
+                    trimEndMs = trimEndMs
                 )
             }
             .sortedByDescending { it.createdAt }
@@ -142,7 +164,9 @@ object TrackStorage {
         newArtist: String,
         newTitle: String,
         newCoverUri: Uri? = null,
-        removeCover: Boolean = false
+        removeCover: Boolean = false,
+        trimStartMs: Long = 0L,
+        trimEndMs: Long? = null
     ) = withContext(Dispatchers.IO) {
         val dir = getTracksDir(context)
         val existing = readMetaJson(dir, id)
@@ -180,8 +204,15 @@ object TrackStorage {
             createdAt = existingCreatedAt,
             playlistId = existing.optNullableString("playlistId"),
             sourceUrl = existing.optNullableString("sourceUrl"),
-            coverFileName = finalCoverFileName
+            fileHash = existing.optNullableString("fileHash"),
+            coverFileName = finalCoverFileName,
+            playbackSpeed = existing.optDouble("playbackSpeed", 1.0)
+                .toFloat()
+                .coerceIn(0.5f, 4.0f),
+            trimStartMs = trimStartMs,
+            trimEndMs = trimEndMs
         )
+
     }
 
     suspend fun assignTracksToPlaylist(
@@ -214,7 +245,20 @@ object TrackStorage {
             FileUtils.atomicWriteText(File(dir, "$id.json"), json.toString())
         }
     }
-
+    fun updateTrackPlaybackSpeedSync(context: Context, id: String, speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 4.0f)
+        val metaFile = File(getTracksDir(context), "$id.json")
+        if (!metaFile.exists()) return
+        runCatching {
+            val json = org.json.JSONObject(metaFile.readText())
+            if (kotlin.math.abs(clamped - 1f) > 0.01f) {
+                json.put("playbackSpeed", clamped.toDouble())
+            } else {
+                json.remove("playbackSpeed")
+            }
+            FileUtils.atomicWriteText(metaFile, json.toString())
+        }
+    }
     suspend fun disbandPlaylistTracks(context: Context, playlistId: String) = withContext(Dispatchers.IO) {
         val dir = getTracksDir(context)
         dir.listFiles()?.forEach { file ->

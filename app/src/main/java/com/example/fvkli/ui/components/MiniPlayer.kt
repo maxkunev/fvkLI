@@ -9,12 +9,14 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,8 +27,11 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -48,11 +53,16 @@ import coil.compose.AsyncImage
 import com.example.fvkli.models.Track
 import com.example.fvkli.ui.components.common.CurvedTab
 import com.example.fvkli.ui.theme.FvkColors
+import kotlin.math.abs
+import com.example.fvkli.ui.components.common.PlaybackIcons
 
 @Composable
 fun MiniPlayer(
     track: Track?,
     isPlaying: Boolean,
+    isShuffleEnabled: Boolean,
+    isRepeatOneEnabled: Boolean,
+    playbackSpeed: Float,
     onClick: () -> Unit,
     onPrevious: () -> Unit,
     onPlayPause: () -> Unit,
@@ -63,6 +73,9 @@ fun MiniPlayer(
     if (track != null) {
         displayedTrack = track
     }
+
+    val isCustomSpeed = abs(playbackSpeed - 1f) > 0.01f
+    val inactiveIndicator = Color.White.copy(alpha = 0.28f)
 
     AnimatedVisibility(
         visible = track != null,
@@ -141,26 +154,67 @@ fun MiniPlayer(
                     )
                 }
 
-                IconButton(onClick = onPrevious) {
-                    Icon(
-                        Icons.Rounded.SkipPrevious,
-                        contentDescription = "Prev",
-                        tint = FvkColors.TextPrimary
-                    )
-                }
-                IconButton(onClick = onPlayPause) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = "Play/Pause",
-                        tint = FvkColors.Accent
-                    )
-                }
-                IconButton(onClick = onNext) {
-                    Icon(
-                        Icons.Rounded.SkipNext,
-                        contentDescription = "Next",
-                        tint = FvkColors.TextPrimary
-                    )
+                Spacer(modifier = Modifier.width(4.dp))
+
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onPrevious,
+                            modifier = Modifier.size(width = 40.dp, height = 34.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.SkipPrevious,
+                                contentDescription = "Prev",
+                                tint = FvkColors.TextPrimary
+                            )
+                        }
+                        IconButton(
+                            onClick = onPlayPause,
+                            modifier = Modifier.size(width = 40.dp, height = 34.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = "Play/Pause",
+                                tint = FvkColors.Accent
+                            )
+                        }
+                        IconButton(
+                            onClick = onNext,
+                            modifier = Modifier.size(width = 40.dp, height = 34.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.SkipNext,
+                                contentDescription = "Next",
+                                tint = FvkColors.TextPrimary
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(2.dp))
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = PlaybackIcons.Shuffle,
+                            contentDescription = null,
+                            tint = if (isShuffleEnabled) FvkColors.Accent else inactiveIndicator,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.Speed,
+                            contentDescription = null,
+                            tint = if (isCustomSpeed) FvkColors.Accent else inactiveIndicator,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Icon(
+                            imageVector = PlaybackIcons.Repeat,
+                            contentDescription = null,
+                            tint = if (isRepeatOneEnabled) FvkColors.Accent else inactiveIndicator,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
                 }
             }
         }
