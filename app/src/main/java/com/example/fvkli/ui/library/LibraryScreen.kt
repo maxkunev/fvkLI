@@ -180,7 +180,8 @@ fun LibraryScreen(
                             onShowAllTracksChange = onToggleShowAllTracks,
                             onPlaylistClick = onPlaylistClick,
                             onPlaylistLongClick = onPlaylistLongClick,
-                            onExpandGrid = onExpandPlaylists
+                            onExpandGrid = onExpandPlaylists,
+                            isRightHandedLayout = uiState.isRightHandedLayout,
                         )
                     }
                 }

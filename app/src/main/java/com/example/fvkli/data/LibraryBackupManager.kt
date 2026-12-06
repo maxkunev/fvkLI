@@ -21,6 +21,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+sealed interface ImportStructureMode {
+    data object KeepOriginal : ImportStructureMode
+    data object FlattenToLibrary : ImportStructureMode
+    data class FlattenToPlaylist(val playlistName: String) : ImportStructureMode
+}
+
 object LibraryBackupManager {
     private const val FORMAT_VERSION = 1
     private const val MAX_IMPORT_BYTES = 5 * 1024 * 1024 // 5 MB
@@ -41,7 +47,8 @@ object LibraryBackupManager {
             )
         }
 
-        val standaloneAll = tracks.filter { it.playlistId == null || it.playlistId !in validPlaylistIds }
+        val standaloneAll =
+            tracks.filter { it.playlistId == null || it.playlistId !in validPlaylistIds }
         val standaloneExportable = standaloneAll.filter { UrlUtils.isValidHttpUrl(it.sourceUrl) }
 
         return ExportPreview(
@@ -258,9 +265,17 @@ object LibraryBackupManager {
     fun buildImportQueue(
         preview: ImportPreview,
         selectedPlaylistNames: Set<String>,
-        includeStandalone: Boolean
+        includeStandalone: Boolean,
+        structureMode: ImportStructureMode = ImportStructureMode.KeepOriginal
     ): List<ImportTrackRequest> {
         val queue = mutableListOf<ImportTrackRequest>()
+
+        fun resolvePlaylistName(originalName: String?): String? = when (structureMode) {
+            ImportStructureMode.KeepOriginal -> originalName
+            ImportStructureMode.FlattenToLibrary -> null
+            is ImportStructureMode.FlattenToPlaylist ->
+                structureMode.playlistName.trim().ifEmpty { null }
+        }
 
         preview.playlists.forEach { pl ->
             if (pl.name in selectedPlaylistNames) {
@@ -270,7 +285,7 @@ object LibraryBackupManager {
                             url = track.url,
                             artist = track.artist,
                             title = track.title,
-                            playlistName = pl.name
+                            playlistName = resolvePlaylistName(pl.name)
                         )
                     )
                 }
@@ -284,7 +299,7 @@ object LibraryBackupManager {
                         url = track.url,
                         artist = track.artist,
                         title = track.title,
-                        playlistName = null
+                        playlistName = resolvePlaylistName(null)
                     )
                 )
             }

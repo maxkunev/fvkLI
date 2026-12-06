@@ -50,6 +50,7 @@ fun PlaylistShelf(
     isPlaylistSelectionMode: Boolean,
     selectedPlaylistIds: Set<String>,
     dimmed: Boolean,
+    isRightHandedLayout: Boolean = true,
     playingPlaylistId: String? = null,
     isPlaying: Boolean = false,
     onShowAllTracksChange: (Boolean) -> Unit,
@@ -68,6 +69,9 @@ fun PlaylistShelf(
     val shelfHorizontalInset = 6.dp
     val insetPx = with(density) { shelfHorizontalInset.toPx() }
     var shelfAnchor by remember { mutableStateOf(PlaylistShelfAnchor()) }
+
+    val toggleAlignment = if (isRightHandedLayout) Alignment.CenterEnd else Alignment.CenterStart
+    val expandAlignment = if (isRightHandedLayout) Alignment.CenterStart else Alignment.CenterEnd
 
     Column(
         modifier = modifier
@@ -133,7 +137,7 @@ fun PlaylistShelf(
             LibraryScopeToggle(
                 showAllTracks = showAllTracks,
                 onShowAllTracksChange = onShowAllTracksChange,
-                modifier = Modifier.align(Alignment.CenterStart)
+                modifier = Modifier.align(toggleAlignment)
             )
 
             if (hasOverflow) {
@@ -160,7 +164,7 @@ fun PlaylistShelf(
                     shape = RoundedCornerShape(50),
                     color = FvkColors.SurfaceElevated,
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
-                    modifier = Modifier.align(Alignment.CenterEnd)
+                    modifier = Modifier.align(expandAlignment)
                 ) {
                     Box(
                         modifier = Modifier

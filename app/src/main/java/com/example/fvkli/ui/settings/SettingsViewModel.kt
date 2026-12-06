@@ -27,6 +27,8 @@ import com.example.fvkli.data.DownloadQueueManager
 import com.example.fvkli.models.EnqueueResult
 import com.example.fvkli.data.UserPreferences
 import com.example.fvkli.models.TrackSwipeAction
+import com.example.fvkli.data.ImportStructureMode
+import kotlinx.coroutines.flow.filterNotNull
 
 enum class LegalDoc(val title: String, val body: String) {
     PRIVACY(
@@ -62,7 +64,10 @@ data class SettingsUiState(
     val exportPreview: ExportPreview? = null,
     val importPreview: ImportPreview? = null,
     val trackSwipeAction: TrackSwipeAction = TrackSwipeAction.NONE,
-    val showSwipeActionDialog: Boolean = false
+    val showSwipeActionDialog: Boolean = false,
+    val verticalCoverSwipe: Boolean = false,
+    val isRightHandedLayout: Boolean = true,
+    val smartNormalization: Boolean = false
 )
 
 sealed interface SettingsEvent {
@@ -80,7 +85,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private val _uiState = MutableStateFlow(
         SettingsUiState(
             appVersion = resolveAppVersionLabel(),
-            trackSwipeAction = userPrefs.trackSwipeAction
+            trackSwipeAction = userPrefs.trackSwipeAction,
+            verticalCoverSwipe = userPrefs.verticalCoverSwipe,
+            isRightHandedLayout = userPrefs.isRightHandedLayout,
+            smartNormalization = userPrefs.smartNormalization
         )
     )
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
@@ -90,6 +98,20 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     val events: SharedFlow<SettingsEvent> = _events.asSharedFlow()
 
+    init {
+        viewModelScope.launch {
+            UserPreferences.smartNormalizationFlow
+                .filterNotNull()
+                .collect { enabled ->
+                    _uiState.update { it.copy(smartNormalization = enabled) }
+                }
+        }
+    }
+
+    fun setSmartNormalization(enabled: Boolean) {
+        userPrefs.smartNormalization = enabled
+        _uiState.update { it.copy(smartNormalization = enabled) }
+    }
     fun onScreenVisibilityChanged(visible: Boolean) {
         if (visible) {
             refreshCacheSize()
@@ -143,6 +165,15 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 showSwipeActionDialog = false
             )
         }
+    }
+    fun setVerticalCoverSwipe(enabled: Boolean) {
+        userPrefs.verticalCoverSwipe = enabled
+        _uiState.update { it.copy(verticalCoverSwipe = enabled) }
+    }
+
+    fun setRightHandedLayout(enabled: Boolean) {
+        userPrefs.isRightHandedLayout = enabled
+        _uiState.update { it.copy(isRightHandedLayout = enabled) }
     }
     fun openLegalDoc(doc: LegalDoc?) {
         _uiState.update { it.copy(activeLegalDoc = doc) }
@@ -235,13 +266,15 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun confirmImport(
         selectedPlaylistNames: Set<String>,
-        includeStandalone: Boolean
+        includeStandalone: Boolean,
+        structureMode: ImportStructureMode = ImportStructureMode.KeepOriginal
     ) {
         val preview = _uiState.value.importPreview ?: return
         val queue = LibraryBackupManager.buildImportQueue(
             preview = preview,
             selectedPlaylistNames = selectedPlaylistNames,
-            includeStandalone = includeStandalone
+            includeStandalone = includeStandalone,
+            structureMode = structureMode
         )
         _uiState.update { it.copy(importPreview = null) }
         if (queue.isEmpty()) return

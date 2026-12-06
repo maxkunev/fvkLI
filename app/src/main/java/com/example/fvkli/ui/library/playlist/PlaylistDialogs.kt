@@ -54,6 +54,27 @@ import com.example.fvkli.ui.theme.FvkColors
 import com.example.fvkli.ui.theme.fvkOutlinedTextFieldColors
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
+import com.example.fvkli.ui.components.common.FloatingMenuCard
+import com.example.fvkli.ui.components.common.FloatingMenuDivider
 
 
 @Composable
@@ -353,88 +374,287 @@ fun PlaylistDestinationSelector(
     playlists: List<Playlist>,
     selectedPlaylistId: String?,
     enabled: Boolean = true,
-    onSelect: (String?) -> Unit
+    allowCreateNew: Boolean = false,
+    isCreatingNew: Boolean = false,
+    newPlaylistName: String = "",
+    label: String = "Save to",
+    noPlaylistLabel: String = "No playlist",
+    onSelect: (String?) -> Unit,
+    onSelectCreateNew: () -> Unit = {},
+    onNewPlaylistNameChange: (String) -> Unit = {}
 ) {
-    if (playlists.isEmpty()) return
+    if (!allowCreateNew && playlists.isEmpty()) return
 
+    val density = LocalDensity.current
     var expanded by remember { mutableStateOf(false) }
-    val selectedName = playlists.find { it.id == selectedPlaylistId }?.name ?: "No playlist"
+    var anchorWidthPx by remember { mutableIntStateOf(0) }
 
-    Box(modifier = Modifier.fillMaxWidth()) {
-        Row(
+    val arrowRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        label = "destinationArrowRotation"
+    )
+    val positionProvider = remember(density) {
+        DropdownAnchorPositionProvider(
+            gapPx = with(density) { 6.dp.roundToPx() },
+            marginPx = with(density) { 12.dp.roundToPx() }
+        )
+    }
+
+    val selectedName = when {
+        allowCreateNew && isCreatingNew -> newPlaylistName.trim().ifEmpty { "New playlist" }
+        selectedPlaylistId != null -> playlists.find { it.id == selectedPlaylistId }?.name ?: noPlaylistLabel
+        else -> noPlaylistLabel
+    }
+    val hasDestination = selectedPlaylistId != null || (allowCreateNew && isCreatingNew)
+    val matchesExisting = allowCreateNew && isCreatingNew &&
+            newPlaylistName.isNotBlank() &&
+            PlaylistStorage.isNameTaken(playlists, newPlaylistName.trim())
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(FvkColors.SurfaceContainer)
-                .border(1.dp, FvkColors.Divider, RoundedCornerShape(10.dp))
-                .then(if (enabled) Modifier.clickable { expanded = true } else Modifier)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .onSizeChanged { anchorWidthPx = it.width }
         ) {
             Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(FvkColors.SurfaceContainer)
+                    .border(
+                        width = 1.dp,
+                        color = if (expanded) FvkColors.Accent.copy(alpha = 0.55f) else FvkColors.Divider,
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    .then(if (enabled) Modifier.clickable { expanded = !expanded } else Modifier)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.weight(1f)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.FolderOpen,
-                    contentDescription = null,
-                    tint = if (selectedPlaylistId != null) FvkColors.Accent else FvkColors.TextMuted,
-                    modifier = Modifier.size(18.dp)
-                )
-                Column {
-                    Text("Save to", color = FvkColors.TextMuted, fontSize = 11.sp)
-                    Text(
-                        text = selectedName,
-                        color = FvkColors.TextPrimary,
-                        fontSize = 14.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = if (allowCreateNew && isCreatingNew) {
+                            Icons.Rounded.Add
+                        } else {
+                            Icons.Rounded.FolderOpen
+                        },
+                        contentDescription = null,
+                        tint = if (hasDestination) FvkColors.Accent else FvkColors.TextMuted,
+                        modifier = Modifier.size(18.dp)
                     )
-                }
-            }
-            Icon(
-                imageVector = Icons.Rounded.KeyboardArrowDown,
-                contentDescription = null,
-                tint = FvkColors.TextMuted,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            containerColor = FvkColors.SurfaceElevated
-        ) {
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        "No playlist",
-                        color = if (selectedPlaylistId == null) FvkColors.Accent else FvkColors.TextPrimary
-                    )
-                },
-                onClick = {
-                    expanded = false
-                    onSelect(null)
-                }
-            )
-            playlists.forEach { playlist ->
-                DropdownMenuItem(
-                    text = {
+                    Column {
+                        Text(label, color = FvkColors.TextMuted, fontSize = 11.sp)
                         Text(
-                            playlist.name,
-                            color = if (selectedPlaylistId == playlist.id) FvkColors.Accent else FvkColors.TextPrimary,
+                            text = selectedName,
+                            color = FvkColors.TextPrimary,
+                            fontSize = 14.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                    },
-                    onClick = {
-                        expanded = false
-                        onSelect(playlist.id)
                     }
+                }
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = FvkColors.TextMuted,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .rotate(arrowRotation)
+                )
+            }
+
+            if (expanded) {
+                val menuWidthDp = with(density) { anchorWidthPx.toDp() }.coerceAtLeast(180.dp)
+                Popup(
+                    popupPositionProvider = positionProvider,
+                    onDismissRequest = { expanded = false },
+                    properties = PopupProperties(focusable = true)
+                ) {
+                    FloatingMenuCard(modifier = Modifier.width(menuWidthDp)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 240.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            DestinationMenuRow(
+                                text = noPlaylistLabel,
+                                icon = Icons.Rounded.MusicNote,
+                                selected = !hasDestination,
+                                onClick = {
+                                    expanded = false
+                                    onSelect(null)
+                                }
+                            )
+
+                            if (allowCreateNew) {
+                                FloatingMenuDivider()
+                                DestinationMenuRow(
+                                    text = "New playlist",
+                                    icon = Icons.Rounded.Add,
+                                    selected = isCreatingNew,
+                                    isAction = true,
+                                    onClick = {
+                                        expanded = false
+                                        onSelectCreateNew()
+                                    }
+                                )
+                            }
+
+                            playlists.forEach { playlist ->
+                                FloatingMenuDivider()
+                                DestinationMenuRow(
+                                    text = playlist.name,
+                                    icon = Icons.Rounded.QueueMusic,
+                                    selected = !isCreatingNew && selectedPlaylistId == playlist.id,
+                                    onClick = {
+                                        expanded = false
+                                        onSelect(playlist.id)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (allowCreateNew && isCreatingNew) {
+            OutlinedTextField(
+                value = newPlaylistName,
+                onValueChange = onNewPlaylistNameChange,
+                placeholder = {
+                    Text(
+                        text = "New playlist name",
+                        color = FvkColors.TextHint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                trailingIcon = if (newPlaylistName.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { onNewPlaylistNameChange("") }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Clear",
+                                tint = FvkColors.TextMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                } else null,
+                singleLine = true,
+                shape = RoundedCornerShape(10.dp),
+                colors = fvkOutlinedTextFieldColors(),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (matchesExisting) {
+                Text(
+                    text = "Matches an existing playlist — tracks will be added to it",
+                    color = FvkColors.TextMuted,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(horizontal = 2.dp)
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun DestinationMenuRow(
+    text: String,
+    icon: ImageVector,
+    selected: Boolean,
+    isAction: Boolean = false,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (isAction) {
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(
+                        if (selected) FvkColors.Accent.copy(alpha = 0.22f)
+                        else Color.White.copy(alpha = 0.12f)
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (selected) FvkColors.Accent else FvkColors.TextPrimary,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+        } else {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) FvkColors.Accent else FvkColors.TextPrimary.copy(alpha = 0.85f),
+                modifier = Modifier.size(19.dp)
+            )
+        }
+
+        Text(
+            text = text,
+            color = if (selected) FvkColors.Accent else FvkColors.TextPrimary,
+            fontSize = 15.sp,
+            fontWeight = if (selected || isAction) FontWeight.Medium else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+
+        if (selected) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = "Selected",
+                tint = FvkColors.Accent,
+                modifier = Modifier.size(17.dp)
+            )
+        }
+    }
+}
+
+private class DropdownAnchorPositionProvider(
+    private val gapPx: Int,
+    private val marginPx: Int
+) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize
+    ): IntOffset {
+        val x = anchorBounds.left.coerceIn(
+            marginPx,
+            (windowSize.width - popupContentSize.width - marginPx).coerceAtLeast(marginPx)
+        )
+        val spaceBelow = windowSize.height - anchorBounds.bottom - gapPx - marginPx
+        val spaceAbove = anchorBounds.top - gapPx - marginPx
+        val y = if (popupContentSize.height <= spaceBelow || spaceBelow >= spaceAbove) {
+            (anchorBounds.bottom + gapPx).coerceAtMost(
+                (windowSize.height - popupContentSize.height - marginPx).coerceAtLeast(marginPx)
+            )
+        } else {
+            (anchorBounds.top - gapPx - popupContentSize.height).coerceAtLeast(marginPx)
+        }
+        return IntOffset(x, y)
     }
 }

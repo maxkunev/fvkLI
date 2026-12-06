@@ -56,6 +56,9 @@ data class LibraryUiState(
     val sortOption: SortOption = SortOption.DATE,
     val sortAscending: Boolean = false,
     val trackSwipeAction: TrackSwipeAction = TrackSwipeAction.NONE,
+    val verticalCoverSwipe: Boolean = false,
+    val isRightHandedLayout: Boolean = true,
+    val smartNormalization: Boolean = false,
 
     val showSettingsScreen: Boolean = false,
     val showDownloadsScreen: Boolean = false,
@@ -75,6 +78,8 @@ data class LibraryUiState(
     val activeDialog: LibraryDialog? = null,
     val addLinkUrl: String = "",
     val downloadTargetPlaylistId: String? = null,
+    val isCreatingDownloadPlaylist: Boolean = false,
+    val newDownloadPlaylistName: String = "",
 
     val highlightedTrackId: String? = null,
     val scrollToTrackRequest: Pair<String, Long>? = null,

@@ -43,6 +43,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToLong
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 
 private const val MIN_CLIP_MS = 500L
 private const val END_SNAP_MS = 100L
@@ -129,7 +131,11 @@ fun TrackTrimSection(
     }
     val clippedDuration = if (isReady) (effectiveEnd - safeStart).coerceAtLeast(0L) else 0L
     val isTrimmed = isReady && (safeStart > 0L || trimEndMs != null)
-
+    val resetColor by animateColorAsState(
+        targetValue = if (isTrimmed) FvkColors.TextSecondary else FvkColors.TextMuted.copy(alpha = 0.35f),
+        animationSpec = tween(150),
+        label = "trimResetColor"
+    )
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -147,8 +153,8 @@ fun TrackTrimSection(
                 fontWeight = FontWeight.Medium
             )
 
-            if (isTrimmed) {
-                Text(
+
+            Text(
                     text = "Reset",
                     color = FvkColors.TextSecondary,
                     fontSize = 12.sp,
@@ -161,8 +167,8 @@ fun TrackTrimSection(
                             onTrimChange(0L, null)
                         }
                         .padding(horizontal = 8.dp, vertical = 2.dp)
-                )
-            }
+            )
+
         }
 
         RangeSlider(

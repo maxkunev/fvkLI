@@ -41,7 +41,25 @@ class UserPreferences(context: Context) {
             prefs.edit().putString(KEY_TRACK_SWIPE_ACTION, value.name).apply()
             _trackSwipeActionFlow.value = value
         }
+    var verticalCoverSwipe: Boolean
+        get() = prefs.getBoolean(KEY_VERTICAL_COVER_SWIPE, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_VERTICAL_COVER_SWIPE, value).apply()
+            _verticalCoverSwipeFlow.value = value
+        }
 
+    var smartNormalization: Boolean
+        get() = prefs.getBoolean(KEY_SMART_NORMALIZATION, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SMART_NORMALIZATION, value).apply()
+            _smartNormalizationFlow.value = value
+        }
+    var isRightHandedLayout: Boolean
+        get() = prefs.getBoolean(KEY_IS_RIGHT_HANDED_LAYOUT, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_IS_RIGHT_HANDED_LAYOUT, value).apply()
+            _isRightHandedLayoutFlow.value = value
+        }
     var shuffleEnabled: Boolean
         get() = prefs.getBoolean(KEY_SHUFFLE_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_SHUFFLE_ENABLED, value).apply()
@@ -92,6 +110,18 @@ class UserPreferences(context: Context) {
         private const val KEY_LAST_POSITION_MS = "last_position_ms"
         private const val KEY_LAST_SCOPE_TYPE = "last_scope_type"
         private const val KEY_LAST_SCOPE_PLAYLIST_ID = "last_scope_playlist_id"
+        private const val KEY_SMART_NORMALIZATION = "smart_normalization"
+
+        private val _smartNormalizationFlow = MutableStateFlow<Boolean?>(null)
+        val smartNormalizationFlow: StateFlow<Boolean?> = _smartNormalizationFlow.asStateFlow()
+        private const val KEY_VERTICAL_COVER_SWIPE = "vertical_cover_swipe"
+        private const val KEY_IS_RIGHT_HANDED_LAYOUT = "is_right_handed_layout"
+
+        private val _verticalCoverSwipeFlow = MutableStateFlow<Boolean?>(null)
+        val verticalCoverSwipeFlow: StateFlow<Boolean?> = _verticalCoverSwipeFlow.asStateFlow()
+
+        private val _isRightHandedLayoutFlow = MutableStateFlow<Boolean?>(null)
+        val isRightHandedLayoutFlow: StateFlow<Boolean?> = _isRightHandedLayoutFlow.asStateFlow()
 
         const val SCOPE_LOOSE = "LOOSE"
         const val SCOPE_ALL = "ALL"

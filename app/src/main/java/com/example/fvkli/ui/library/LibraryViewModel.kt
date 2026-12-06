@@ -31,6 +31,7 @@ import com.example.fvkli.models.TrackSwipeAction
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import com.example.fvkli.models.TrackAudioEffects
 
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -46,7 +47,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             isGridView = userPrefs.isGridView,
             sortOption = userPrefs.sortOption,
             sortAscending = userPrefs.sortAscending,
-            trackSwipeAction = userPrefs.trackSwipeAction
+            trackSwipeAction = userPrefs.trackSwipeAction,
+            verticalCoverSwipe = userPrefs.verticalCoverSwipe,
+            isRightHandedLayout = userPrefs.isRightHandedLayout,
+            smartNormalization = userPrefs.smartNormalization
         )
     )
     val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
@@ -76,6 +80,28 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     updateState { it.copy(trackSwipeAction = action) }
                 }
         }
+        viewModelScope.launch {
+            UserPreferences.verticalCoverSwipeFlow
+                .filterNotNull()
+                .collect { enabled ->
+                    updateState { it.copy(verticalCoverSwipe = enabled) }
+                }
+        }
+        viewModelScope.launch {
+            UserPreferences.isRightHandedLayoutFlow
+                .filterNotNull()
+                .collect { enabled ->
+                    updateState { it.copy(isRightHandedLayout = enabled) }
+                }
+        }
+        viewModelScope.launch {
+            UserPreferences.smartNormalizationFlow
+                .filterNotNull()
+                .collect { enabled ->
+                    updateState { it.copy(smartNormalization = enabled) }
+                    AudioPlayer.setSmartNormalizationEnabled(appContext, enabled)
+                }
+        }
         refreshLibrary()
         observeDownloads()
     }
@@ -91,6 +117,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun toggleSmartNormalization() {
+        userPrefs.smartNormalization = !_uiState.value.smartNormalization
+    }
     private fun updateState(transform: (LibraryUiState) -> LibraryUiState) {
         _uiState.update { prev ->
             val next = transform(prev)
@@ -169,7 +198,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 }.toSet()
             )
         }
-        AudioPlayer.syncTrackSpeeds(snapshot.tracks)
+        AudioPlayer.syncTrackEffects(snapshot.tracks)
         hasLoadedLibrary = true
         if (playbackState.value.isConnected && !hasRestoredSession) {
             restoreSessionIfNeeded()
@@ -366,13 +395,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         it.copy(selectedPlaylistIds = setOf(playlist.id))
     }
 
-    // --- Диалоги и очередь загрузок ---
 
     fun openAddLinkDialog() {
         updateState {
             it.copy(
                 addLinkUrl = "",
                 downloadTargetPlaylistId = it.activePlaylistId,
+                isCreatingDownloadPlaylist = false,
+                newDownloadPlaylistName = "",
                 activeDialog = LibraryDialog.AddLink
             )
         }
@@ -381,7 +411,22 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun onAddLinkUrlChange(url: String) = updateState { it.copy(addLinkUrl = url) }
 
     fun onDownloadTargetPlaylistChange(playlistId: String?) = updateState {
-        it.copy(downloadTargetPlaylistId = playlistId)
+        it.copy(
+            downloadTargetPlaylistId = playlistId,
+            isCreatingDownloadPlaylist = false,
+            newDownloadPlaylistName = ""
+        )
+    }
+
+    fun onSelectCreateDownloadPlaylist() = updateState {
+        it.copy(
+            downloadTargetPlaylistId = null,
+            isCreatingDownloadPlaylist = true
+        )
+    }
+
+    fun onNewDownloadPlaylistNameChange(name: String) = updateState {
+        it.copy(newDownloadPlaylistName = name)
     }
 
     fun submitAddLink() {
@@ -389,13 +434,26 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         val url = state.addLinkUrl.trim()
         if (url.isBlank()) return
 
-        val targetPlaylistId = state.downloadTargetPlaylistId
-        val targetPlaylistName = state.playlists.find { it.id == targetPlaylistId }?.name
+        val targetPlaylistId: String?
+        val targetPlaylistName: String?
+
+        if (state.isCreatingDownloadPlaylist) {
+            val trimmedName = state.newDownloadPlaylistName.trim()
+            if (trimmedName.isBlank()) return
+            val existing = state.playlists.find { it.name.equals(trimmedName, ignoreCase = true) }
+            targetPlaylistId = existing?.id
+            targetPlaylistName = existing?.name ?: trimmedName
+        } else {
+            targetPlaylistId = state.downloadTargetPlaylistId
+            targetPlaylistName = state.playlists.find { it.id == targetPlaylistId }?.name
+        }
 
         updateState {
             it.copy(
                 activeDialog = null,
-                addLinkUrl = ""
+                addLinkUrl = "",
+                isCreatingDownloadPlaylist = false,
+                newDownloadPlaylistName = ""
             )
         }
 
@@ -423,7 +481,6 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             }
         }
     }
-
     fun retryDownloadTask(taskId: String) {
         viewModelScope.launch {
             DownloadQueueManager.retryTask(appContext, taskId)
@@ -453,6 +510,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 activeDialog = LibraryDialog.AddLink,
                 addLinkUrl = sharedUrl,
                 downloadTargetPlaylistId = it.activePlaylistId,
+                isCreatingDownloadPlaylist = false,
+                newDownloadPlaylistName = "",
                 showSearchScreen = false
             )
         }
@@ -904,21 +963,36 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    fun setCurrentTrackPlaybackSpeed(speed: Float, persist: Boolean) {
+    fun setCurrentTrackAudioEffects(effects: TrackAudioEffects, persist: Boolean) {
         val trackId = playbackState.value.currentTrackId ?: return
-        val clamped = AudioPlayer.sanitizeSpeed(speed)
-        AudioPlayer.setCurrentTrackSpeed(trackId, clamped)
+        val clean = AudioPlayer.sanitizeEffects(effects)
+        val finalEffects = if (persist && !clean.isCustomSpeed) {
+            clean.copy(isPitchLinked = false)
+        } else {
+            clean
+        }
+
+        AudioPlayer.setCurrentTrackEffects(trackId, finalEffects)
 
         if (persist) {
             updateState { state ->
                 state.copy(
                     tracks = state.tracks.map {
-                        if (it.id == trackId) it.copy(playbackSpeed = clamped) else it
+                        if (it.id == trackId) {
+                            it.copy(
+                                playbackSpeed = finalEffects.speed,
+                                isPitchLinked = finalEffects.isPitchLinked,
+                                reverbEnabled = finalEffects.reverbEnabled,
+                                bassEnabled = finalEffects.bassEnabled
+                            )
+                        } else {
+                            it
+                        }
                     }
                 )
             }
             viewModelScope.launch {
-                LibraryRepository.updateTrackPlaybackSpeed(appContext, trackId, clamped)
+                LibraryRepository.updateTrackAudioEffects(appContext, trackId, finalEffects)
             }
         }
     }
