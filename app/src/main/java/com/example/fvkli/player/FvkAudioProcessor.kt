@@ -1,6 +1,7 @@
 package com.example.fvkli.player
 
 import android.content.Context
+import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.audio.AudioProcessor
@@ -24,18 +25,20 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.io.File
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.tanh
 
+@OptIn(UnstableApi::class)
 object FvkAudioEngine {
 
     private const val NORMALIZATION_BOOST_DB = 4.0f
@@ -271,9 +274,9 @@ class FvkAudioProcessorChain(
 
     override fun getMediaDuration(playoutDuration: Long): Long {
         return when {
-            varispeedAudioProcessor.isResamplingActive ->
+            varispeedAudioProcessor.isActive() ->
                 varispeedAudioProcessor.getMediaDuration(playoutDuration)
-            sonicAudioProcessor.isActive ->
+            sonicAudioProcessor.isActive() ->
                 sonicAudioProcessor.getMediaDuration(playoutDuration)
             else -> playoutDuration
         }
@@ -283,15 +286,21 @@ class FvkAudioProcessorChain(
 }
 
 @UnstableApi
-private class FvkVarispeedProcessor : BaseAudioProcessor() {
+private class FvkVarispeedProcessor : AudioProcessor {
 
-    @Volatile private var targetRate = 1.0
+    @Volatile private var pendingRate = 1.0
     @Volatile private var activeRate = 1.0
     @Volatile private var inputFrameCount = 0L
     @Volatile private var outputFrameCount = 0L
 
+    private var pendingInputAudioFormat = AudioFormat.NOT_SET
+    private var pendingOutputAudioFormat = AudioFormat.NOT_SET
+    private var inputAudioFormat = AudioFormat.NOT_SET
+    private var outputAudioFormat = AudioFormat.NOT_SET
+
     private var sampleRate = 44100
     private var channelCount = 2
+    private var inputEnded = false
 
     private val aaFilter1 = StereoBiquadFilter()
     private val aaFilter2 = StereoBiquadFilter()
@@ -302,11 +311,12 @@ private class FvkVarispeedProcessor : BaseAudioProcessor() {
     private var bufferedFrames = 0
     private var readPos = 0.0
 
-    val isResamplingActive: Boolean
-        get() = abs(activeRate - 1.0) > 0.001
+    private var outSamples = ShortArray(8192)
+    private var outBufferedSamples = 0
+    private var byteBuffer: ByteBuffer = AudioProcessor.EMPTY_BUFFER
 
     fun setRate(rate: Float) {
-        targetRate = rate.toDouble().coerceIn(0.25, 4.0)
+        pendingRate = rate.toDouble().coerceIn(0.25, 4.0)
     }
 
     fun getMediaDuration(playoutDuration: Long): Long {
@@ -320,37 +330,34 @@ private class FvkVarispeedProcessor : BaseAudioProcessor() {
     }
 
     @Throws(UnhandledAudioFormatException::class)
-    override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
+    override fun configure(inputAudioFormat: AudioFormat): AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
             throw UnhandledAudioFormatException(inputAudioFormat)
         }
         if (inputAudioFormat.channelCount !in 1..2) {
+            pendingInputAudioFormat = AudioFormat.NOT_SET
+            pendingOutputAudioFormat = AudioFormat.NOT_SET
             return AudioFormat.NOT_SET
         }
-        sampleRate = inputAudioFormat.sampleRate.coerceAtLeast(8000)
-        channelCount = inputAudioFormat.channelCount
-        resetResamplerState()
+        pendingInputAudioFormat = inputAudioFormat
+        pendingOutputAudioFormat = inputAudioFormat
         return inputAudioFormat
+    }
+
+    override fun isActive(): Boolean {
+        return pendingOutputAudioFormat != AudioFormat.NOT_SET && abs(pendingRate - 1.0) > 0.001
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         val remaining = inputBuffer.remaining()
-        if (remaining <= 0) return
-
-        val rate = activeRate
-        if (abs(rate - 1.0) <= 0.001) {
-            val out = replaceOutputBuffer(remaining)
-            out.put(inputBuffer)
-            out.flip()
-            return
-        }
+        if (remaining <= 0 || inputEnded) return
 
         val ch = channelCount
         val bytesPerFrame = ch * 2
         val inFrames = remaining / bytesPerFrame
         if (inFrames <= 0) return
 
-        ensureCapacity(bufferedFrames + inFrames + TAPS)
+        ensureInputCapacity(bufferedFrames + inFrames + TAPS)
 
         if (ch == 2) {
             if (useAntiAlias) {
@@ -389,30 +396,83 @@ private class FvkVarispeedProcessor : BaseAudioProcessor() {
         }
 
         inputFrameCount += inFrames
-        renderAvailableFrames(rate, ch)
+        renderAvailableToInternalBuffer(activeRate, ch)
     }
 
-    override fun onQueueEndOfStream() {
+    override fun queueEndOfStream() {
+        if (inputEnded) return
+        inputEnded = true
+
         val rate = activeRate
         if (abs(rate - 1.0) <= 0.001 || bufferedFrames <= PRE_PAD_FRAMES) return
 
-        ensureCapacity(bufferedFrames + HALF_TAPS)
+        ensureInputCapacity(bufferedFrames + HALF_TAPS)
         for (i in 0 until HALF_TAPS) {
             bufL[bufferedFrames] = 0f
             bufR[bufferedFrames] = 0f
             bufferedFrames++
         }
-        renderAvailableFrames(rate, channelCount)
+        renderAvailableToInternalBuffer(rate, channelCount)
     }
 
-    private fun renderAvailableFrames(rate: Double, ch: Int) {
+    override fun getOutput(): ByteBuffer {
+        val count = outBufferedSamples
+        if (count <= 0) return AudioProcessor.EMPTY_BUFFER
+
+        val bytes = count * 2
+        if (byteBuffer.capacity() < bytes) {
+            byteBuffer = ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder())
+        } else {
+            byteBuffer.clear()
+        }
+        for (i in 0 until count) {
+            byteBuffer.putShort(outSamples[i])
+        }
+        byteBuffer.flip()
+        outBufferedSamples = 0
+        return byteBuffer
+    }
+
+    override fun isEnded(): Boolean = inputEnded && outBufferedSamples == 0
+
+    override fun flush() {
+        inputAudioFormat = pendingInputAudioFormat
+        outputAudioFormat = pendingOutputAudioFormat
+        inputEnded = false
+        outBufferedSamples = 0
+        if (inputAudioFormat != AudioFormat.NOT_SET) {
+            sampleRate = inputAudioFormat.sampleRate.coerceAtLeast(8000)
+            channelCount = inputAudioFormat.channelCount
+        }
+        resetResamplerState()
+    }
+
+    override fun reset() {
+        pendingRate = 1.0
+        activeRate = 1.0
+        pendingInputAudioFormat = AudioFormat.NOT_SET
+        pendingOutputAudioFormat = AudioFormat.NOT_SET
+        inputAudioFormat = AudioFormat.NOT_SET
+        outputAudioFormat = AudioFormat.NOT_SET
+        inputEnded = false
+        outBufferedSamples = 0
+        bufferedFrames = 0
+        readPos = 0.0
+        inputFrameCount = 0L
+        outputFrameCount = 0L
+        aaFilter1.clear()
+        aaFilter2.clear()
+        byteBuffer = AudioProcessor.EMPTY_BUFFER
+    }
+
+    private fun renderAvailableToInternalBuffer(rate: Double, ch: Int) {
         val available = bufferedFrames - HALF_TAPS - readPos
         if (available <= 0.0) return
 
-        val maxOutFrames = ceil(available / rate).toInt().coerceAtLeast(0) + 4
-        val outputBuffer = replaceOutputBuffer(maxOutFrames * ch * 2)
-        var produced = 0
+        val estimatedFrames = (available / rate).toInt().coerceAtLeast(0) + 8
+        ensureOutputCapacity(outBufferedSamples + estimatedFrames * ch)
 
+        var producedFrames = 0
         if (ch == 2) {
             while (true) {
                 val k = floor(readPos).toInt()
@@ -432,10 +492,11 @@ private class FvkVarispeedProcessor : BaseAudioProcessor() {
                     outR += bufR[idx] * c
                 }
 
-                outputBuffer.putShort(floatToShort(outL))
-                outputBuffer.putShort(floatToShort(outR))
+                ensureOutputCapacity(outBufferedSamples + 2)
+                outSamples[outBufferedSamples++] = floatToShort(outL)
+                outSamples[outBufferedSamples++] = floatToShort(outR)
                 readPos += rate
-                produced++
+                producedFrames++
             }
         } else {
             while (true) {
@@ -452,14 +513,14 @@ private class FvkVarispeedProcessor : BaseAudioProcessor() {
                     outM += bufL[sampleBase + t] * SINC_TABLE[tableBase + t]
                 }
 
-                outputBuffer.putShort(floatToShort(outM))
+                ensureOutputCapacity(outBufferedSamples + 1)
+                outSamples[outBufferedSamples++] = floatToShort(outM)
                 readPos += rate
-                produced++
+                producedFrames++
             }
         }
 
-        outputFrameCount += produced
-        outputBuffer.flip()
+        outputFrameCount += producedFrames
 
         val kNext = floor(readPos).toInt()
         val discard = (kNext - PRE_PAD_FRAMES).coerceIn(0, bufferedFrames)
@@ -476,15 +537,21 @@ private class FvkVarispeedProcessor : BaseAudioProcessor() {
         }
     }
 
-    private fun ensureCapacity(required: Int) {
+    private fun ensureInputCapacity(required: Int) {
         if (required <= bufL.size) return
         val nextSize = maxOf(required, bufL.size * 2)
         bufL = bufL.copyOf(nextSize)
         bufR = bufR.copyOf(nextSize)
     }
 
+    private fun ensureOutputCapacity(required: Int) {
+        if (required <= outSamples.size) return
+        val nextSize = maxOf(required, outSamples.size * 2)
+        outSamples = outSamples.copyOf(nextSize)
+    }
+
     private fun resetResamplerState() {
-        activeRate = targetRate
+        activeRate = pendingRate
         inputFrameCount = 0L
         outputFrameCount = 0L
         useAntiAlias = activeRate > 1.001
@@ -506,15 +573,8 @@ private class FvkVarispeedProcessor : BaseAudioProcessor() {
         readPos = PRE_PAD_FRAMES.toDouble()
     }
 
-    override fun onFlush() {
-        resetResamplerState()
-    }
-
-    override fun onReset() {
-        resetResamplerState()
-    }
-
     private fun floatToShort(sample: Float): Short {
+        if (!sample.isFinite()) return 0
         return (sample * 32767f).toInt().coerceIn(-32768, 32767).toShort()
     }
 
@@ -570,15 +630,11 @@ class FvkAudioProcessor : BaseAudioProcessor() {
     private var currentGainLinear = 1f
     private var smoothCoeff = 0.001f
 
-    private var limiterGain = 1f
-    private var limiterReleaseCoeff = 0.0004f
-
     private var reverbBuffersDirty = false
     private var bassFiltersDirty = false
 
-    private val subShelfFilter = StereoBiquadFilter()
-    private val punchPeakFilter = StereoBiquadFilter()
-    private var stereoReverb = StereoFreeverb(44100)
+    private var bassBoost = StereoBassBoost(44100)
+    private var stereoReverb = StereoDattorroReverb(44100)
     private var beatAnalyzer = BeatEnergyAnalyzer(44100)
 
     fun setDspParameters(reverb: Boolean, bass: Boolean, gainDb: Float) {
@@ -600,12 +656,9 @@ class FvkAudioProcessor : BaseAudioProcessor() {
         sampleRate = inputAudioFormat.sampleRate.coerceAtLeast(8000)
         channelCount = inputAudioFormat.channelCount
         smoothCoeff = (1.0 - exp(-1.0 / (0.022 * sampleRate))).toFloat()
-        limiterReleaseCoeff = (1.0 - exp(-1.0 / (0.060 * sampleRate))).toFloat()
-        limiterGain = 1f
 
-        subShelfFilter.configureLowShelf(sampleRate, freqHz = 85.0, gainDb = 6.5, q = 0.707)
-        punchPeakFilter.configurePeaking(sampleRate, freqHz = 135.0, gainDb = 2.5, q = 1.1)
-        stereoReverb = StereoFreeverb(sampleRate)
+        bassBoost = StereoBassBoost(sampleRate)
+        stereoReverb = StereoDattorroReverb(sampleRate)
         beatAnalyzer = BeatEnergyAnalyzer(sampleRate)
 
         currentReverbMix = if (targetReverbEnabled) 1f else 0f
@@ -646,18 +699,15 @@ class FvkAudioProcessor : BaseAudioProcessor() {
                 reverbBuffersDirty = false
             }
             if (bassFiltersDirty) {
-                subShelfFilter.clear()
-                punchPeakFilter.clear()
+                bassBoost.clear()
                 bassFiltersDirty = false
             }
-            limiterGain = 1f
             outputBuffer.put(inputBuffer)
             outputBuffer.flip()
             return
         }
 
         val alpha = smoothCoeff
-        val relCoeff = limiterReleaseCoeff
 
         if (channels == 2) {
             for (i in 0 until frameCount) {
@@ -670,18 +720,12 @@ class FvkAudioProcessor : BaseAudioProcessor() {
 
                 val bMix = currentBassMix
                 if (bMix > 0.0005f) {
-                    val shelfL = subShelfFilter.processLeft(left)
-                    val shelfR = subShelfFilter.processRight(right)
-                    val bassL = punchPeakFilter.processLeft(shelfL)
-                    val bassR = punchPeakFilter.processRight(shelfR)
-                    val invB = 1f - bMix
-                    val headroom = 1f - 0.14f * bMix
-                    left = (left * invB + bassL * bMix) * headroom
-                    right = (right * invB + bassR * bMix) * headroom
+                    bassBoost.processStereo(left, right, bMix)
+                    left = bassBoost.outL
+                    right = bassBoost.outR
                     bassFiltersDirty = true
                 } else if (bassFiltersDirty) {
-                    subShelfFilter.clear()
-                    punchPeakFilter.clear()
+                    bassBoost.clear()
                     bassFiltersDirty = false
                 }
 
@@ -698,18 +742,8 @@ class FvkAudioProcessor : BaseAudioProcessor() {
                     reverbBuffersDirty = false
                 }
 
-                left *= currentGainLinear
-                right *= currentGainLinear
-
-                val peak = maxOf(abs(left), abs(right))
-                val desiredGain = if (peak > LIMITER_THRESHOLD) LIMITER_THRESHOLD / peak else 1f
-                limiterGain = if (desiredGain < limiterGain) {
-                    desiredGain
-                } else {
-                    limiterGain + (desiredGain - limiterGain) * relCoeff
-                }
-                left = (left * limiterGain).coerceIn(-0.995f, 0.995f)
-                right = (right * limiterGain).coerceIn(-0.995f, 0.995f)
+                left = softClip(left * currentGainLinear)
+                right = softClip(right * currentGainLinear)
 
                 if (observeBeat) {
                     beatAnalyzer.processSample((left + right) * 0.5f)
@@ -728,13 +762,10 @@ class FvkAudioProcessor : BaseAudioProcessor() {
 
                 val bMix = currentBassMix
                 if (bMix > 0.0005f) {
-                    val bass = punchPeakFilter.processLeft(subShelfFilter.processLeft(mono))
-                    val headroom = 1f - 0.14f * bMix
-                    mono = (mono * (1f - bMix) + bass * bMix) * headroom
+                    mono = bassBoost.processMono(mono, bMix)
                     bassFiltersDirty = true
                 } else if (bassFiltersDirty) {
-                    subShelfFilter.clear()
-                    punchPeakFilter.clear()
+                    bassBoost.clear()
                     bassFiltersDirty = false
                 }
 
@@ -750,15 +781,7 @@ class FvkAudioProcessor : BaseAudioProcessor() {
                     reverbBuffersDirty = false
                 }
 
-                mono *= currentGainLinear
-                val peak = abs(mono)
-                val desiredGain = if (peak > LIMITER_THRESHOLD) LIMITER_THRESHOLD / peak else 1f
-                limiterGain = if (desiredGain < limiterGain) {
-                    desiredGain
-                } else {
-                    limiterGain + (desiredGain - limiterGain) * relCoeff
-                }
-                mono = (mono * limiterGain).coerceIn(-0.995f, 0.995f)
+                mono = softClip(mono * currentGainLinear)
 
                 if (observeBeat) {
                     beatAnalyzer.processSample(mono)
@@ -777,13 +800,11 @@ class FvkAudioProcessor : BaseAudioProcessor() {
     }
 
     override fun onFlush() {
-        subShelfFilter.clear()
-        punchPeakFilter.clear()
+        bassBoost.clear()
         stereoReverb.clear()
         beatAnalyzer.reset()
         reverbBuffersDirty = false
         bassFiltersDirty = false
-        limiterGain = 1f
         currentReverbMix = if (targetReverbEnabled) 1f else 0f
         currentBassMix = if (targetBassEnabled) 1f else 0f
         currentGainLinear = targetGainLinear
@@ -793,19 +814,29 @@ class FvkAudioProcessor : BaseAudioProcessor() {
         onFlush()
     }
 
+    private fun softClip(x: Float): Float {
+        val ax = abs(x)
+        if (ax <= CLIP_KNEE) return x
+        val excess = (ax - CLIP_KNEE) / CLIP_HEADROOM
+        val shaped = CLIP_KNEE + CLIP_HEADROOM * tanh(excess.toDouble()).toFloat()
+        return if (x >= 0f) shaped else -shaped
+    }
+
     private fun floatToShort(sample: Float): Short {
+        if (!sample.isFinite()) return 0
         val scaled = (sample * 32767f).toInt().coerceIn(-32768, 32767)
         return scaled.toShort()
     }
 
     companion object {
         private const val INV_SHORT_MAX = 1f / 32768f
-        private const val LIMITER_THRESHOLD = 0.94f
+        private const val CLIP_KNEE = 0.88f
+        private const val CLIP_HEADROOM = 0.115f
     }
 }
 
-private inline fun undenormalize(v: Float): Float =
-    if (v > -1e-18f && v < 1e-18f) 0f else v
+private inline fun sanitizeSignal(v: Float): Float =
+    if (!v.isFinite() || (v > -1e-18f && v < 1e-18f)) 0f else v
 
 private class StereoBiquadFilter {
     private var b0 = 1f
@@ -828,6 +859,22 @@ private class StereoBiquadFilter {
         val nb0 = (1.0 - cosW0) * 0.5
         val nb1 = 1.0 - cosW0
         val nb2 = (1.0 - cosW0) * 0.5
+        val na0 = 1.0 + alpha
+        val na1 = -2.0 * cosW0
+        val na2 = 1.0 - alpha
+
+        setNormalized(nb0, nb1, nb2, na0, na1, na2)
+    }
+
+    fun configureHighPass(sampleRate: Int, freqHz: Double, q: Double) {
+        val w0 = 2.0 * PI * freqHz / sampleRate
+        val cosW0 = cos(w0)
+        val sinW0 = sin(w0)
+        val alpha = sinW0 / (2.0 * q)
+
+        val nb0 = (1.0 + cosW0) * 0.5
+        val nb1 = -(1.0 + cosW0)
+        val nb2 = (1.0 + cosW0) * 0.5
         val na0 = 1.0 + alpha
         val na1 = -2.0 * cosW0
         val na2 = 1.0 - alpha
@@ -881,15 +928,25 @@ private class StereoBiquadFilter {
 
     fun processLeft(x: Float): Float {
         val y = b0 * x + lz1
-        lz1 = undenormalize(b1 * x - a1 * y + lz2)
-        lz2 = undenormalize(b2 * x - a2 * y)
+        if (!y.isFinite()) {
+            lz1 = 0f
+            lz2 = 0f
+            return 0f
+        }
+        lz1 = sanitizeSignal(b1 * x - a1 * y + lz2)
+        lz2 = sanitizeSignal(b2 * x - a2 * y)
         return y
     }
 
     fun processRight(x: Float): Float {
         val y = b0 * x + rz1
-        rz1 = undenormalize(b1 * x - a1 * y + rz2)
-        rz2 = undenormalize(b2 * x - a2 * y)
+        if (!y.isFinite()) {
+            rz1 = 0f
+            rz2 = 0f
+            return 0f
+        }
+        rz1 = sanitizeSignal(b1 * x - a1 * y + rz2)
+        rz2 = sanitizeSignal(b2 * x - a2 * y)
         return y
     }
 
@@ -901,40 +958,112 @@ private class StereoBiquadFilter {
     }
 }
 
-private class StereoFreeverb(sampleRate: Int) {
+private class StereoBassBoost(sampleRate: Int) {
 
-    private class CombFilter(size: Int) {
+    private val subsonicHp = StereoBiquadFilter()
+    private val lowShelf = StereoBiquadFilter()
+    private val kickPeak = StereoBiquadFilter()
+
+    var outL: Float = 0f
+        private set
+    var outR: Float = 0f
+        private set
+
+    init {
+        subsonicHp.configureHighPass(sampleRate, freqHz = 32.0, q = 0.70710678)
+        lowShelf.configureLowShelf(sampleRate, freqHz = 115.0, gainDb = 3.8, q = 0.72)
+        kickPeak.configurePeaking(sampleRate, freqHz = 68.0, gainDb = 1.6, q = 0.95)
+    }
+
+    fun processStereo(inL: Float, inR: Float, mix: Float) {
+        val cleanL = subsonicHp.processLeft(inL)
+        val cleanR = subsonicHp.processRight(inR)
+
+        val eqL = kickPeak.processLeft(lowShelf.processLeft(cleanL))
+        val eqR = kickPeak.processRight(lowShelf.processRight(cleanR))
+
+        val boostedL = fruitySoftClip(eqL)
+        val boostedR = fruitySoftClip(eqR)
+
+        val inv = 1f - mix
+        outL = inL * inv + boostedL * mix
+        outR = inR * inv + boostedR * mix
+    }
+
+    fun processMono(input: Float, mix: Float): Float {
+        val clean = subsonicHp.processLeft(input)
+        val eq = kickPeak.processLeft(lowShelf.processLeft(clean))
+        val boosted = fruitySoftClip(eq)
+        return input * (1f - mix) + boosted * mix
+    }
+
+    private fun fruitySoftClip(x: Float): Float {
+        val ax = abs(x)
+        if (ax <= BOOST_CLIP_KNEE) return x
+        val excess = (ax - BOOST_CLIP_KNEE) / BOOST_CLIP_HEADROOM
+        val shaped = BOOST_CLIP_KNEE + BOOST_CLIP_HEADROOM * tanh(excess.toDouble()).toFloat()
+        return if (x >= 0f) shaped else -shaped
+    }
+
+    fun clear() {
+        subsonicHp.clear()
+        lowShelf.clear()
+        kickPeak.clear()
+        outL = 0f
+        outR = 0f
+    }
+
+    companion object {
+        private const val BOOST_CLIP_KNEE = 0.78f
+        private const val BOOST_CLIP_HEADROOM = 0.20f
+    }
+}
+
+private class StereoDattorroReverb(sampleRate: Int) {
+
+    private class DelayLine(size: Int) {
         private val buffer = FloatArray(size.coerceAtLeast(16))
-        private var idx = 0
-        private var filterStore = 0f
+        private var writeIdx = 0
 
-        fun process(input: Float, feedback: Float, damp1: Float, damp2: Float): Float {
-            val output = buffer[idx]
-            filterStore = undenormalize(output * damp2 + filterStore * damp1)
-            buffer[idx] = undenormalize(input + filterStore * feedback)
-            idx++
-            if (idx >= buffer.size) idx = 0
-            return output
+        fun write(sample: Float) {
+            buffer[writeIdx] = sanitizeSignal(sample)
+            writeIdx++
+            if (writeIdx >= buffer.size) writeIdx = 0
+        }
+
+        fun readEnd(): Float = buffer[writeIdx]
+
+        fun readAt(offset: Int): Float {
+            val safeOffset = offset.coerceIn(1, buffer.size - 1)
+            var idx = writeIdx - safeOffset
+            if (idx < 0) idx += buffer.size
+            return buffer[idx]
         }
 
         fun clear() {
             buffer.fill(0f)
-            idx = 0
-            filterStore = 0f
+            writeIdx = 0
         }
     }
 
-    private class AllpassFilter(size: Int) {
+    private class SimpleAllpass(size: Int, private val gain: Float) {
         private val buffer = FloatArray(size.coerceAtLeast(16))
         private var idx = 0
 
         fun process(input: Float): Float {
-            val bufOut = buffer[idx]
-            val output = -input + bufOut
-            buffer[idx] = undenormalize(input + bufOut * 0.5f)
+            val delayed = buffer[idx]
+            val v = sanitizeSignal(input - gain * delayed)
+            buffer[idx] = v
             idx++
             if (idx >= buffer.size) idx = 0
-            return output
+            return sanitizeSignal(delayed + gain * v)
+        }
+
+        fun readAt(offset: Int): Float {
+            val safeOffset = offset.coerceIn(1, buffer.size - 1)
+            var readIdx = idx - safeOffset
+            if (readIdx < 0) readIdx += buffer.size
+            return buffer[readIdx]
         }
 
         fun clear() {
@@ -943,15 +1072,120 @@ private class StereoFreeverb(sampleRate: Int) {
         }
     }
 
-    private val scale = sampleRate / 44100.0
-    private val combsL = COMB_TUNINGS.map { CombFilter((it * scale).toInt()) }
-    private val combsR = COMB_TUNINGS.map { CombFilter(((it + STEREO_SPREAD) * scale).toInt()) }
-    private val allpassL = ALLPASS_TUNINGS.map { AllpassFilter((it * scale).toInt()) }
-    private val allpassR = ALLPASS_TUNINGS.map { AllpassFilter(((it + STEREO_SPREAD) * scale).toInt()) }
+    private class ModulatedAllpass(
+        baseDelay: Int,
+        private val excursion: Float,
+        private val gain: Float,
+        lfoFreqHz: Double,
+        sampleRate: Int,
+        initialPhaseRad: Double
+    ) {
+        private val safeBase = baseDelay.coerceAtLeast(16)
+        private val size = safeBase + excursion.toInt() + 8
+        private val buffer = FloatArray(size)
+        private var writeIdx = 0
 
-    private val hpCoeff = exp(-2.0 * PI * 160.0 / sampleRate).toFloat()
-    private var hpPrevIn = 0f
-    private var hpPrevOut = 0f
+        private val dCos = cos(2.0 * PI * lfoFreqHz / sampleRate).toFloat()
+        private val dSin = sin(2.0 * PI * lfoFreqHz / sampleRate).toFloat()
+        private var lfoCos = cos(initialPhaseRad).toFloat()
+        private var lfoSin = sin(initialPhaseRad).toFloat()
+        private var renormCounter = 0
+
+        fun process(input: Float): Float {
+            val nextCos = lfoCos * dCos - lfoSin * dSin
+            val nextSin = lfoSin * dCos + lfoCos * dSin
+            lfoCos = nextCos
+            lfoSin = nextSin
+            if (++renormCounter >= 1024) {
+                renormCounter = 0
+                val norm = sqrt(lfoCos * lfoCos + lfoSin * lfoSin)
+                if (norm > 1e-6f) {
+                    lfoCos /= norm
+                    lfoSin /= norm
+                }
+            }
+
+            val modDelay = (safeBase + lfoSin * excursion).coerceIn(2f, (size - 3).toFloat())
+            val dInt = modDelay.toInt()
+            val frac = modDelay - dInt
+            var i0 = writeIdx - dInt
+            if (i0 < 0) i0 += size
+            var i1 = i0 - 1
+            if (i1 < 0) i1 += size
+
+            val delayed = buffer[i0] * (1f - frac) + buffer[i1] * frac
+            val v = sanitizeSignal(input - gain * delayed)
+            buffer[writeIdx] = v
+            writeIdx++
+            if (writeIdx >= size) writeIdx = 0
+            return sanitizeSignal(delayed + gain * v)
+        }
+
+        fun clear() {
+            buffer.fill(0f)
+            writeIdx = 0
+        }
+    }
+
+    private val scale = sampleRate / BASE_RATE
+    private fun scaled(baseSamples: Int): Int = (baseSamples * scale).toInt().coerceAtLeast(8)
+
+    private val lowCut = StereoBiquadFilter().apply {
+        configureHighPass(sampleRate, freqHz = 260.0, q = 0.707)
+    }
+    private val highCut = StereoBiquadFilter().apply {
+        configureLowPass(sampleRate, freqHz = 5800.0, q = 0.707)
+    }
+
+    private val inDiff1 = SimpleAllpass(scaled(142), 0.75f)
+    private val inDiff2 = SimpleAllpass(scaled(107), 0.75f)
+    private val inDiff3 = SimpleAllpass(scaled(379), 0.625f)
+    private val inDiff4 = SimpleAllpass(scaled(277), 0.625f)
+
+    private val modApA = ModulatedAllpass(
+        baseDelay = scaled(672),
+        excursion = (12.0 * scale).toFloat().coerceAtLeast(1f),
+        gain = -0.70f,
+        lfoFreqHz = 0.78,
+        sampleRate = sampleRate,
+        initialPhaseRad = 0.0
+    )
+    private val delayA1 = DelayLine(scaled(4453))
+    private val apA2 = SimpleAllpass(scaled(1800), 0.50f)
+    private val delayA2 = DelayLine(scaled(3720))
+
+    private val modApB = ModulatedAllpass(
+        baseDelay = scaled(908),
+        excursion = (12.0 * scale).toFloat().coerceAtLeast(1f),
+        gain = -0.70f,
+        lfoFreqHz = 1.07,
+        sampleRate = sampleRate,
+        initialPhaseRad = PI * 0.5
+    )
+    private val delayB1 = DelayLine(scaled(4217))
+    private val apB2 = SimpleAllpass(scaled(2656), 0.50f)
+    private val delayB2 = DelayLine(scaled(3163))
+
+    private val tapL1 = scaled(266)
+    private val tapL2 = scaled(2974)
+    private val tapL3 = scaled(1913)
+    private val tapL4 = scaled(1996)
+    private val tapL5 = scaled(1990)
+    private val tapL6 = scaled(187)
+    private val tapL7 = scaled(1066)
+
+    private val tapR1 = scaled(353)
+    private val tapR2 = scaled(3627)
+    private val tapR3 = scaled(1228)
+    private val tapR4 = scaled(2673)
+    private val tapR5 = scaled(2111)
+    private val tapR6 = scaled(335)
+    private val tapR7 = scaled(121)
+
+    private var dampStateA = 0f
+    private var dampStateB = 0f
+    private var tankOutA = 0f
+    private var tankOutB = 0f
 
     var outL: Float = 0f
         private set
@@ -960,50 +1194,81 @@ private class StereoFreeverb(sampleRate: Int) {
 
     fun processStereo(inL: Float, inR: Float) {
         val mono = (inL + inR) * 0.5f
-        val hp = undenormalize(hpCoeff * (hpPrevOut + mono - hpPrevIn))
-        hpPrevIn = mono
-        hpPrevOut = hp
+        val filtered = highCut.processLeft(lowCut.processLeft(mono))
 
-        val input = hp * INPUT_GAIN
-        var sumL = 0f
-        var sumR = 0f
+        var d = inDiff1.process(filtered)
+        d = inDiff2.process(d)
+        d = inDiff3.process(d)
+        d = inDiff4.process(d)
 
-        for (i in combsL.indices) {
-            sumL += combsL[i].process(input, FEEDBACK, DAMP_1, DAMP_2)
-            sumR += combsR[i].process(input, FEEDBACK, DAMP_1, DAMP_2)
-        }
-        for (i in allpassL.indices) {
-            sumL = allpassL[i].process(sumL)
-            sumR = allpassR[i].process(sumR)
-        }
+        val feedA = d + tankOutB * DECAY
+        val feedB = d + tankOutA * DECAY
 
-        outL = sumL * WET_1 + sumR * WET_2
-        outR = sumR * WET_1 + sumL * WET_2
+        var a = modApA.process(feedA)
+        delayA1.write(a)
+        a = delayA1.readEnd()
+        dampStateA = sanitizeSignal(a * ONE_MINUS_DAMP + dampStateA * DAMP)
+        a = apA2.process(dampStateA * DECAY)
+        delayA2.write(a)
+        tankOutA = delayA2.readEnd()
+
+        var b = modApB.process(feedB)
+        delayB1.write(b)
+        b = delayB1.readEnd()
+        dampStateB = sanitizeSignal(b * ONE_MINUS_DAMP + dampStateB * DAMP)
+        b = apB2.process(dampStateB * DECAY)
+        delayB2.write(b)
+        tankOutB = delayB2.readEnd()
+
+        val accL = delayB1.readAt(tapL1) +
+                delayB1.readAt(tapL2) -
+                apB2.readAt(tapL3) +
+                delayB2.readAt(tapL4) -
+                delayA1.readAt(tapL5) -
+                apA2.readAt(tapL6) -
+                delayA2.readAt(tapL7)
+
+        val accR = delayA1.readAt(tapR1) +
+                delayA1.readAt(tapR2) -
+                apA2.readAt(tapR3) +
+                delayA2.readAt(tapR4) -
+                delayB1.readAt(tapR5) -
+                apB2.readAt(tapR6) -
+                delayB2.readAt(tapR7)
+
+        outL = accL * OUTPUT_SCALE
+        outR = accR * OUTPUT_SCALE
     }
 
     fun clear() {
-        combsL.forEach { it.clear() }
-        combsR.forEach { it.clear() }
-        allpassL.forEach { it.clear() }
-        allpassR.forEach { it.clear() }
-        hpPrevIn = 0f
-        hpPrevOut = 0f
+        lowCut.clear()
+        highCut.clear()
+        inDiff1.clear()
+        inDiff2.clear()
+        inDiff3.clear()
+        inDiff4.clear()
+        modApA.clear()
+        delayA1.clear()
+        apA2.clear()
+        delayA2.clear()
+        modApB.clear()
+        delayB1.clear()
+        apB2.clear()
+        delayB2.clear()
+        dampStateA = 0f
+        dampStateB = 0f
+        tankOutA = 0f
+        tankOutB = 0f
         outL = 0f
         outR = 0f
     }
 
     companion object {
-        private val COMB_TUNINGS = intArrayOf(1116, 1188, 1277, 1356, 1491, 1617)
-        private val ALLPASS_TUNINGS = intArrayOf(556, 441, 225)
-        private const val STEREO_SPREAD = 23
-
-        private const val INPUT_GAIN = 0.14f
-        private const val FEEDBACK = 0.84f
-        private const val DAMP_1 = 0.36f
-        private const val DAMP_2 = 1f - DAMP_1
-        private const val WIDTH = 0.85f
-        private const val WET_1 = WIDTH * 0.5f + 0.5f
-        private const val WET_2 = (1f - WIDTH) * 0.5f
+        private const val BASE_RATE = 29761.0
+        private const val DECAY = 0.56f
+        private const val DAMP = 0.40f
+        private const val ONE_MINUS_DAMP = 1f - DAMP
+        private const val OUTPUT_SCALE = 0.34f
     }
 }
 
@@ -1018,7 +1283,7 @@ private class BeatEnergyAnalyzer(sampleRate: Int) {
     private var smoothOutput = 0f
 
     fun processSample(mono: Float) {
-        lpState = undenormalize(lpState + lpAlpha * (mono - lpState))
+        lpState = sanitizeSignal(lpState + lpAlpha * (mono - lpState))
         energySum += (lpState * lpState).toDouble()
         sampleCounter++
 

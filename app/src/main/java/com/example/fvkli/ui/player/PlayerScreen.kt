@@ -722,8 +722,8 @@ fun PlayerScreen(
 
             AnimatedVisibility(
                 visible = showSpeedPopup,
-                enter = fadeIn(tween(160)) + scaleIn(tween(180), initialScale = 0.94f),
-                exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.94f)
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(150))
             ) {
                 BackHandler { showSpeedPopup = false }
                 val bottomClearanceDp = if (sheetBottomY > modesRowTopY && modesRowTopY > 0f) {
@@ -735,13 +735,7 @@ fun PlayerScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.45f),
-                                0.78f to Color.Black.copy(alpha = 0.32f),
-                                1f to Color.Black.copy(alpha = 0.08f)
-                            )
-                        )
+                        .background(Color.Black.copy(alpha = 0.35f))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -753,11 +747,16 @@ fun PlayerScreen(
                         audioEffects = audioEffects,
                         onAudioEffectsChange = onAudioEffectsChange,
                         onResetAll = ::resetAllSpeedAndEffects,
-                        modifier = Modifier.padding(
-                            start = 24.dp,
-                            end = 24.dp,
-                            bottom = bottomClearanceDp
-                        )
+                        modifier = Modifier
+                            .animateEnterExit(
+                                enter = scaleIn(tween(180), initialScale = 0.95f),
+                                exit = scaleOut(tween(140), targetScale = 0.95f)
+                            )
+                            .padding(
+                                start = 24.dp,
+                                end = 24.dp,
+                                bottom = bottomClearanceDp
+                            )
                     )
                 }
             }

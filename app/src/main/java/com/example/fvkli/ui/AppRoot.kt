@@ -97,6 +97,10 @@ fun AppRoot(
         targetValue = if (uiState.isOverlayOpen) 14.dp else 0.dp,
         label = "bgBlur"
     )
+    val shelfBlurRadius by animateDpAsState(
+        targetValue = if (uiState.isOverlayOpen && !uiState.showExpandedPlaylists) 14.dp else 0.dp,
+        label = "shelfBlur"
+    )
     val currentTrack = remember(uiState.tracks, playbackState.currentTrackId) {
         uiState.tracks.find { it.id == playbackState.currentTrackId }
     }
@@ -132,13 +136,14 @@ fun AppRoot(
             onTrackLongClick = viewModel::onTrackLongClick,
             onTrackSwipeAction = viewModel::onTrackSwipeAction,
             onScrollRequestConsumed = viewModel::consumeScrollToTrackRequest,
-            modifier = Modifier.blur(blurRadius)
+            blurRadius = blurRadius,
+            shelfBlurRadius = shelfBlurRadius
         )
 
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .blur(blurRadius)
+                .then(if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier)
         ) {
             MiniPlayer(
                 track = currentTrack,

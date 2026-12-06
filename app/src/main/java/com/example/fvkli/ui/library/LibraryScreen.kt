@@ -42,6 +42,9 @@ import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import kotlinx.coroutines.delay
 import kotlin.math.abs
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.unit.Dp
 
 @Composable
 fun LibraryScreen(
@@ -73,6 +76,10 @@ fun LibraryScreen(
     onTrackSwipeAction: (Track) -> Unit,
     onScrollRequestConsumed: () -> Unit,
 
+    blurRadius: Dp = 0.dp,
+    shelfBlurRadius: Dp = 0.dp,
+
+
     modifier: Modifier = Modifier
 ) {
     val fabBottomPadding by animateDpAsState(
@@ -99,18 +106,31 @@ fun LibraryScreen(
         onScrollRequestConsumed()
     }
 
+    val contentBlurModifier = if (blurRadius > 0.dp) {
+        Modifier.blur(blurRadius, BlurredEdgeTreatment.Unbounded)
+    } else {
+        Modifier
+    }
+    val shelfBlurModifier = if (shelfBlurRadius > 0.dp) {
+        Modifier.blur(shelfBlurRadius, BlurredEdgeTreatment.Unbounded)
+    } else {
+        Modifier
+    }
+
     Scaffold(
         modifier = modifier,
         containerColor = FvkColors.Background,
         floatingActionButton = {
-            DownloadFab(
-                queueState = downloadQueueState,
-                hideBadge = hideDownloadBadge,
-                bottomPadding = fabBottomPadding,
-                onFabClick = onFabClick,
-                onBadgeClick = onDownloadBadgeClick,
-                onFabPositioned = onFabPositioned
-            )
+            Box(modifier = contentBlurModifier) {
+                DownloadFab(
+                    queueState = downloadQueueState,
+                    hideBadge = hideDownloadBadge,
+                    bottomPadding = fabBottomPadding,
+                    onFabClick = onFabClick,
+                    onBadgeClick = onDownloadBadgeClick,
+                    onFabPositioned = onFabPositioned
+                )
+            }
         }
     ) { innerPadding ->
         Column(
@@ -121,6 +141,7 @@ fun LibraryScreen(
             verticalArrangement = Arrangement.Top,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            Box(modifier = contentBlurModifier) {
             LibraryTopBar(
                 activePlaylist = uiState.activePlaylist,
                 tracksCount = uiState.sortedTracks.size,
@@ -146,6 +167,7 @@ fun LibraryScreen(
                 onSearchClick = onSearchClick,
                 onOpenSettings = onOpenSettings
             )
+            }
 
             Spacer(modifier = Modifier.height(12.dp))
 
@@ -171,6 +193,7 @@ fun LibraryScreen(
                         PlaylistShelf(
                             playlists = uiState.playlists,
                             playingPlaylistId = uiState.resolvePlayingPlaylistId(currentTrack),
+                            modifier = shelfBlurModifier,
                             isPlaying = playbackState.isPlaying,
                             tracksByPlaylist = uiState.tracksByPlaylist,
                             showAllTracks = uiState.showAllTracks,
@@ -203,6 +226,7 @@ fun LibraryScreen(
                                 placementSpec = tween(480, easing = FastOutSlowInEasing),
                                 fadeOutSpec = tween(300, easing = FastOutSlowInEasing)
                             )
+                            .then(contentBlurModifier)
                     ) {
                         SwipeableTrackRow(
                             trackId = track.id,
