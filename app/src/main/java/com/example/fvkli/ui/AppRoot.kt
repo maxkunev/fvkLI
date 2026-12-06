@@ -38,6 +38,7 @@ import com.example.fvkli.ui.player.PlayerScreen
 import com.example.fvkli.ui.settings.SettingsScreen
 import kotlinx.coroutines.launch
 import com.example.fvkli.ui.search.SearchScreen
+import com.example.fvkli.ui.components.common.FloatingMenuToggleRow
 
 @Composable
 fun AppRoot(
@@ -149,7 +150,8 @@ fun AppRoot(
                 onPrevious = { AudioPlayer.previous() },
                 onPlayPause = { AudioPlayer.togglePlayPause() },
                 onNext = { AudioPlayer.next() },
-                onCloseClick = viewModel::stopPlayback
+                onCloseClick = viewModel::stopPlayback,
+                hasActiveEffects = playbackState.audioEffects.hasActiveEffects,
             )
         }
 
@@ -243,18 +245,21 @@ fun AppRoot(
                 isPlaying = playbackState.isPlaying,
                 isShuffleEnabled = playbackState.shuffleEnabled,
                 isRepeatOneEnabled = playbackState.repeatOneEnabled,
-                playbackSpeed = playbackState.playbackSpeed,
+                audioEffects = playbackState.audioEffects,
+                onAudioEffectsChange = viewModel::setCurrentTrackAudioEffects,
                 onPrevious = { AudioPlayer.previous() },
                 onPlayPause = { AudioPlayer.togglePlayPause() },
                 onNext = { AudioPlayer.next() },
                 onToggleShuffle = { AudioPlayer.toggleShuffle() },
                 onToggleRepeatOne = { AudioPlayer.toggleRepeatOne() },
-                onPlaybackSpeedChange = viewModel::setCurrentTrackPlaybackSpeed,
                 onEdit = viewModel::openEditTrackDialog,
                 onAddOrMoveToPlaylist = { viewModel.openPlaylistPicker(listOf(it.id)) },
                 onRemoveFromPlaylist = viewModel::requestRemoveFromPlaylist,
                 onDelete = viewModel::openDeleteTrackDialog,
-                onClose = { viewModel.setPlayerVisible(false) }
+                onClose = { viewModel.setPlayerVisible(false) },
+                verticalCoverSwipe = uiState.verticalCoverSwipe,
+                smartNormalizationEnabled = uiState.smartNormalization,
+                onToggleSmartNormalization = viewModel::toggleSmartNormalization,
             )
         }
 

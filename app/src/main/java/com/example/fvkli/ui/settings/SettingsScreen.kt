@@ -82,6 +82,11 @@ import com.example.fvkli.models.TrackSwipeAction
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material.icons.rounded.GraphicEq
 
 
 
@@ -255,48 +260,43 @@ fun SettingsScreen(
 
                 Spacer(modifier = Modifier.height(20.dp))
 
+                SettingsSectionTitle("Audio")
+                SettingsCard {
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.GraphicEq,
+                        title = "Smart normalization",
+                        subtitle = "Keep all tracks at a consistent volume",
+                        checked = uiState.smartNormalization,
+                        onCheckedChange = viewModel::setSmartNormalization
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
+
                 SettingsSectionTitle("Gestures")
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = FvkColors.SurfaceCard,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable(onClick = viewModel::openSwipeActionDialog)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SwipeLeft,
-                            contentDescription = null,
-                            tint = FvkColors.TextPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Left swipe",
-                                color = FvkColors.TextPrimary,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                text = uiState.trackSwipeAction.label,
-                                color = FvkColors.TextMuted,
-                                fontSize = 12.sp
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.Rounded.ChevronRight,
-                            contentDescription = null,
-                            tint = FvkColors.TextMuted,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+                SettingsCard {
+                    SettingsRow(
+                        icon = Icons.Rounded.SwipeLeft,
+                        title = "Left swipe",
+                        subtitle = uiState.trackSwipeAction.label,
+                        onClick = viewModel::openSwipeActionDialog
+                    )
+                    HorizontalDivider(color = FvkColors.Divider)
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.SwapVert,
+                        title = "Vertical cover swipe",
+                        subtitle = "Swipe cover up/down to switch tracks",
+                        checked = uiState.verticalCoverSwipe,
+                        onCheckedChange = viewModel::setVerticalCoverSwipe
+                    )
+                    HorizontalDivider(color = FvkColors.Divider)
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.SwapHoriz,
+                        title = "Right-handed layout",
+                        subtitle = "All tracks button on the right",
+                        checked = uiState.isRightHandedLayout,
+                        onCheckedChange = viewModel::setRightHandedLayout
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(20.dp))
@@ -414,6 +414,7 @@ fun SettingsScreen(
     uiState.importPreview?.let { preview ->
         ImportLibraryDialog(
             preview = preview,
+            existingPlaylists = playlists,
             onDismiss = viewModel::dismissImportDialog,
             onConfirm = viewModel::confirmImport
         )
@@ -510,6 +511,62 @@ private fun SettingsRow(
     }
 }
 
+@Composable
+private fun SettingsSwitchRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String? = null,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = title,
+            tint = FvkColors.TextPrimary.copy(alpha = 0.85f),
+            modifier = Modifier.size(22.dp)
+        )
+
+        Spacer(modifier = Modifier.width(14.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = FvkColors.TextPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium
+            )
+            if (subtitle != null) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    color = FvkColors.TextMuted,
+                    fontSize = 12.sp
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(10.dp))
+
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.Black,
+                checkedTrackColor = FvkColors.Accent,
+                uncheckedThumbColor = FvkColors.TextSecondary,
+                uncheckedTrackColor = FvkColors.SurfaceElevated,
+                uncheckedBorderColor = Color.White.copy(alpha = 0.16f)
+            )
+        )
+    }
+}
 private fun openUrl(context: Context, url: String) {
     runCatching {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))

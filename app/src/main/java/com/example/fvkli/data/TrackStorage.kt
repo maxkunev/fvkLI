@@ -10,6 +10,7 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 import com.example.fvkli.core.util.TrackMetadataParser
+import com.example.fvkli.models.TrackAudioEffects
 
 
 object TrackStorage {
@@ -49,9 +50,16 @@ object TrackStorage {
         coverFileName: String? = null,
         fileHash: String? = null,
         playbackSpeed: Float = 1f,
+        isPitchLinked: Boolean = false,
+        reverbEnabled: Boolean = false,
+        bassEnabled: Boolean = false,
         trimStartMs: Long = 0L,
-        trimEndMs: Long? = null
+        trimEndMs: Long? = null,
+        gainDb: Float? = null
     ) {
+        val safeSpeed = playbackSpeed.coerceIn(0.5f, 4.0f)
+        val hasCustomSpeed = kotlin.math.abs(safeSpeed - 1f) > 0.01f
+        val safePitchLinked = isPitchLinked && hasCustomSpeed
 
         val meta = JSONObject().apply {
             put("artist", artist)
@@ -61,13 +69,17 @@ object TrackStorage {
             sourceUrl?.takeIf { it.isNotBlank() }?.let { put("sourceUrl", it) }
             coverFileName?.takeIf { it.isNotBlank() }?.let { put("coverFileName", it) }
             fileHash?.takeIf { it.isNotBlank() }?.let { put("fileHash", it) }
-            if (kotlin.math.abs(playbackSpeed - 1f) > 0.01f) {
-                put("playbackSpeed", playbackSpeed.coerceIn(0.5f, 4.0f).toDouble())
-            }
+            if (hasCustomSpeed) put("playbackSpeed", safeSpeed.toDouble())
+            if (safePitchLinked) put("isPitchLinked", true)
+            if (reverbEnabled) put("reverbEnabled", true)
+            if (bassEnabled) put("bassEnabled", true)
             val safeStart = trimStartMs.coerceAtLeast(0L)
             val safeEnd = trimEndMs?.takeIf { it > safeStart }
             if (safeStart > 0L) put("trimStartMs", safeStart)
             if (safeEnd != null) put("trimEndMs", safeEnd)
+            gainDb?.takeIf { it.isFinite() }?.let {
+                put("gainDb", it.coerceIn(-12f, 12f).toDouble())
+            }
         }
         FileUtils.atomicWriteText(File(dir, "$id.json"), meta.toString())
     }
@@ -104,8 +116,13 @@ object TrackStorage {
                 var createdAt = 0L
                 var fileHash: String? = null
                 var playbackSpeed = 1f
+                var isPitchLinked = false
+                var reverbEnabled = false
+                var bassEnabled = false
                 var trimStartMs = 0L
                 var trimEndMs: Long? = null
+                var gainDb: Float? = null
+
 
 
                 if (metaFile.exists()) {
@@ -121,9 +138,20 @@ object TrackStorage {
                         playbackSpeed = json.optDouble("playbackSpeed", 1.0)
                             .toFloat()
                             .coerceIn(0.5f, 4.0f)
+                        isPitchLinked = json.optBoolean("isPitchLinked", false) &&
+                                kotlin.math.abs(playbackSpeed - 1f) > 0.01f
+                        reverbEnabled = json.optBoolean("reverbEnabled", false)
+                        bassEnabled = json.optBoolean("bassEnabled", false)
                         trimStartMs = json.optLong("trimStartMs", 0L).coerceAtLeast(0L)
                         trimEndMs = if (json.has("trimEndMs") && !json.isNull("trimEndMs")) {
                             json.optLong("trimEndMs", 0L).takeIf { it > trimStartMs }
+                        } else {
+                            null
+                        }
+                        gainDb = if (json.has("gainDb") && !json.isNull("gainDb")) {
+                            json.optDouble("gainDb").toFloat()
+                                .takeIf { it.isFinite() }
+                                ?.coerceIn(-12f, 12f)
                         } else {
                             null
                         }
@@ -151,8 +179,13 @@ object TrackStorage {
                     fileHash = fileHash,
                     createdAt = createdAt,
                     playbackSpeed = playbackSpeed,
+                    isPitchLinked = isPitchLinked,
+                    reverbEnabled = reverbEnabled,
+                    bassEnabled = bassEnabled,
                     trimStartMs = trimStartMs,
-                    trimEndMs = trimEndMs
+                    trimEndMs = trimEndMs,
+                    gainDb = gainDb
+
                 )
             }
             .sortedByDescending { it.createdAt }
@@ -168,6 +201,7 @@ object TrackStorage {
         trimStartMs: Long = 0L,
         trimEndMs: Long? = null
     ) = withContext(Dispatchers.IO) {
+
         val dir = getTracksDir(context)
         val existing = readMetaJson(dir, id)
         val finalCoverFileName = when {
@@ -192,6 +226,8 @@ object TrackStorage {
             else -> existing.optNullableString("coverFileName")
         }
 
+
+
         val existingCreatedAt = existing.optLong("createdAt", 0L).takeIf { it > 0L }
             ?: id.substringBefore('_').toLongOrNull()
             ?: System.currentTimeMillis()
@@ -209,8 +245,18 @@ object TrackStorage {
             playbackSpeed = existing.optDouble("playbackSpeed", 1.0)
                 .toFloat()
                 .coerceIn(0.5f, 4.0f),
+            isPitchLinked = existing.optBoolean("isPitchLinked", false),
+            reverbEnabled = existing.optBoolean("reverbEnabled", false),
+            bassEnabled = existing.optBoolean("bassEnabled", false),
             trimStartMs = trimStartMs,
-            trimEndMs = trimEndMs
+            trimEndMs = trimEndMs,
+            gainDb = if (existing.has("gainDb") && !existing.isNull("gainDb")) {
+                existing.optDouble("gainDb").toFloat()
+                    .takeIf { it.isFinite() }
+                    ?.coerceIn(-12f, 12f)
+            } else {
+                null
+            }
         )
 
     }
@@ -245,16 +291,45 @@ object TrackStorage {
             FileUtils.atomicWriteText(File(dir, "$id.json"), json.toString())
         }
     }
-    fun updateTrackPlaybackSpeedSync(context: Context, id: String, speed: Float) {
-        val clamped = speed.coerceIn(0.5f, 4.0f)
+    fun updateTrackGainDbSync(context: Context, id: String, gainDb: Float) {
+        if (!gainDb.isFinite()) return
+        val clamped = gainDb.coerceIn(-12f, 12f)
         val metaFile = File(getTracksDir(context), "$id.json")
         if (!metaFile.exists()) return
         runCatching {
-            val json = org.json.JSONObject(metaFile.readText())
-            if (kotlin.math.abs(clamped - 1f) > 0.01f) {
-                json.put("playbackSpeed", clamped.toDouble())
+            val json = JSONObject(metaFile.readText())
+            json.put("gainDb", clamped.toDouble())
+            FileUtils.atomicWriteText(metaFile, json.toString())
+        }
+    }
+    fun updateTrackAudioEffectsSync(context: Context, id: String, effects: TrackAudioEffects) {
+        val clampedSpeed = effects.speed.coerceIn(0.5f, 4.0f)
+        val hasCustomSpeed = kotlin.math.abs(clampedSpeed - 1f) > 0.01f
+        val safePitchLinked = effects.isPitchLinked && hasCustomSpeed
+
+        val metaFile = File(getTracksDir(context), "$id.json")
+        if (!metaFile.exists()) return
+        runCatching {
+            val json = JSONObject(metaFile.readText())
+            if (hasCustomSpeed) {
+                json.put("playbackSpeed", clampedSpeed.toDouble())
             } else {
                 json.remove("playbackSpeed")
+            }
+            if (safePitchLinked) {
+                json.put("isPitchLinked", true)
+            } else {
+                json.remove("isPitchLinked")
+            }
+            if (effects.reverbEnabled) {
+                json.put("reverbEnabled", true)
+            } else {
+                json.remove("reverbEnabled")
+            }
+            if (effects.bassEnabled) {
+                json.put("bassEnabled", true)
+            } else {
+                json.remove("bassEnabled")
             }
             FileUtils.atomicWriteText(metaFile, json.toString())
         }

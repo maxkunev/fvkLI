@@ -46,6 +46,18 @@ import com.example.fvkli.models.ExportPreviewPlaylist
 import com.example.fvkli.models.ImportPreview
 import com.example.fvkli.ui.components.common.DarkDialog
 import com.example.fvkli.ui.theme.FvkColors
+import com.example.fvkli.data.ImportStructureMode
+import com.example.fvkli.models.Playlist
+import com.example.fvkli.ui.library.playlist.PlaylistDestinationSelector
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.draw.shadow
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 
 @Composable
 fun ExportLibraryDialog(
@@ -188,8 +200,13 @@ fun ExportLibraryDialog(
 @Composable
 fun ImportLibraryDialog(
     preview: ImportPreview,
+    existingPlaylists: List<Playlist> = emptyList(),
     onDismiss: () -> Unit,
-    onConfirm: (selectedPlaylistNames: Set<String>, includeStandalone: Boolean) -> Unit
+    onConfirm: (
+        selectedPlaylistNames: Set<String>,
+        includeStandalone: Boolean,
+        structureMode: ImportStructureMode
+    ) -> Unit
 ) {
     val selectablePlaylistNames = remember(preview) {
         preview.playlists.filter { it.newTracks.isNotEmpty() }.map { it.name }.toSet()
@@ -199,6 +216,11 @@ fun ImportLibraryDialog(
     var selectedPlaylistNames by remember(preview) { mutableStateOf(selectablePlaylistNames) }
     var includeStandalone by remember(preview) { mutableStateOf(hasStandaloneSelectable) }
 
+    var flattenStructure by remember(preview) { mutableStateOf(false) }
+    var targetPlaylistId by remember(preview) { mutableStateOf<String?>(null) }
+    var isCreatingNewPlaylist by remember(preview) { mutableStateOf(false) }
+    var newPlaylistName by remember(preview) { mutableStateOf("") }
+
     val allSelected = selectedPlaylistNames.size == selectablePlaylistNames.size &&
             (!hasStandaloneSelectable || includeStandalone) &&
             (selectablePlaylistNames.isNotEmpty() || hasStandaloneSelectable)
@@ -207,6 +229,8 @@ fun ImportLibraryDialog(
         .filter { it.name in selectedPlaylistNames }
         .sumOf { it.newTracks.size } +
             if (includeStandalone) preview.standaloneNewTracks.size else 0
+
+    val destinationValid = !flattenStructure || !isCreatingNewPlaylist || newPlaylistName.isNotBlank()
 
     DarkDialog(
         onDismissRequest = onDismiss,
@@ -226,15 +250,31 @@ fun ImportLibraryDialog(
             }
         } else null,
         confirmText = if (selectedCount > 0) "Import ($selectedCount)" else "Import",
-        confirmEnabled = selectedCount > 0,
-        onConfirm = { onConfirm(selectedPlaylistNames, includeStandalone) }
+        confirmEnabled = selectedCount > 0 && destinationValid,
+        onConfirm = {
+            val mode = when {
+                !flattenStructure -> ImportStructureMode.KeepOriginal
+                isCreatingNewPlaylist -> {
+                    val trimmed = newPlaylistName.trim()
+                    val existing = existingPlaylists.find { it.name.equals(trimmed, ignoreCase = true) }
+                    ImportStructureMode.FlattenToPlaylist(existing?.name ?: trimmed)
+                }
+                targetPlaylistId != null -> {
+                    val chosen = existingPlaylists.find { it.id == targetPlaylistId }
+                    if (chosen != null) ImportStructureMode.FlattenToPlaylist(chosen.name)
+                    else ImportStructureMode.FlattenToLibrary
+                }
+                else -> ImportStructureMode.FlattenToLibrary
+            }
+            onConfirm(selectedPlaylistNames, includeStandalone, mode)
+        }
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             if (preview.playlists.isNotEmpty()) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 230.dp)
+                        .heightIn(max = if (flattenStructure) 160.dp else 230.dp)
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -249,7 +289,7 @@ fun ImportLibraryDialog(
                                 if (pl.duplicateCount > 0) {
                                     append(" • ${pl.duplicateCount} already saved")
                                 }
-                                if (pl.mergesIntoExisting) {
+                                if (pl.mergesIntoExisting && !flattenStructure) {
                                     append(" • merges")
                                 }
                             }
@@ -297,6 +337,44 @@ fun ImportLibraryDialog(
                     enabled = hasStandaloneSelectable,
                     onToggle = { includeStandalone = !includeStandalone }
                 )
+            }
+
+            if (preview.totalNewTracks > 0) {
+                HorizontalDivider(
+                    color = FvkColors.Divider,
+                    modifier = Modifier.padding(vertical = 10.dp)
+                )
+
+                BackupToggleRow(
+                    title = "Ignore playlist structure",
+                    subtitle = "Put all tracks into one playlist or library",
+                    checked = flattenStructure,
+                    onCheckedChange = { flattenStructure = it }
+                )
+
+                if (flattenStructure) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    PlaylistDestinationSelector(
+                        playlists = existingPlaylists,
+                        selectedPlaylistId = targetPlaylistId,
+                        enabled = true,
+                        allowCreateNew = true,
+                        isCreatingNew = isCreatingNewPlaylist,
+                        newPlaylistName = newPlaylistName,
+                        label = "Import all to",
+                        noPlaylistLabel = "Library (no playlist)",
+                        onSelect = { id ->
+                            targetPlaylistId = id
+                            isCreatingNewPlaylist = false
+                            newPlaylistName = ""
+                        },
+                        onSelectCreateNew = {
+                            targetPlaylistId = null
+                            isCreatingNewPlaylist = true
+                        },
+                        onNewPlaylistNameChange = { newPlaylistName = it }
+                    )
+                }
             }
 
             if (preview.totalNewTracks == 0) {
@@ -436,3 +514,51 @@ private fun BackupInfoNote(text: String) {
         )
     }
 }
+
+@Composable
+private fun BackupToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = FvkColors.TextPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                color = FvkColors.TextMuted,
+                fontSize = 12.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.Black,
+                checkedTrackColor = FvkColors.Accent,
+                uncheckedThumbColor = FvkColors.TextSecondary,
+                uncheckedTrackColor = FvkColors.SurfaceElevated,
+                uncheckedBorderColor = Color.White.copy(alpha = 0.16f)
+            )
+        )
+    }
+}
+

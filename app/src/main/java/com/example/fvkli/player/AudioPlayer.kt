@@ -4,21 +4,26 @@ import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.example.fvkli.data.UserPreferences
 import com.example.fvkli.models.Track
+import com.example.fvkli.models.TrackAudioEffects
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 data class PlaybackState(
@@ -27,11 +32,15 @@ data class PlaybackState(
     val isPlaying: Boolean = false,
     val shuffleEnabled: Boolean = false,
     val repeatOneEnabled: Boolean = false,
-    val playbackSpeed: Float = 1f,
+    val audioEffects: TrackAudioEffects = TrackAudioEffects(),
     val previousTrackId: String? = null,
     val nextTrackId: String? = null
-)
+) {
+    val playbackSpeed: Float
+        get() = audioEffects.speed
+}
 
+@OptIn(UnstableApi::class)
 object AudioPlayer {
     const val MIN_SPEED = 0.5f
     const val MAX_SPEED = 4.0f
@@ -40,8 +49,10 @@ object AudioPlayer {
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var userPrefs: UserPreferences? = null
+    private var appContext: Context? = null
 
-    private val trackSpeeds = mutableMapOf<String, Float>()
+
+    private val trackEffects = mutableMapOf<String, TrackAudioEffects>()
     private var wasPlaying = false
 
     private val _playbackState = MutableStateFlow(PlaybackState())
@@ -52,11 +63,36 @@ object AudioPlayer {
         return (clamped * 20f).roundToInt() / 20f
     }
 
+    fun sanitizeEffects(effects: TrackAudioEffects): TrackAudioEffects {
+        return effects.copy(speed = sanitizeSpeed(effects.speed))
+    }
+
+    private fun applyEffectsToPlayer(
+        ctrl: MediaController,
+        trackId: String,
+        effects: TrackAudioEffects
+    ) {
+        val clean = sanitizeEffects(effects)
+        ctrl.setPlaybackParameters(PlaybackParameters(clean.speed, clean.effectivePitch))
+        FvkAudioEngine.applyEffectsForTrack(
+            context = appContext,
+            trackId = trackId,
+            effects = clean
+        )
+    }
+
+    fun setSmartNormalizationEnabled(context: Context, enabled: Boolean) {
+        appContext = context.applicationContext
+        FvkAudioEngine.setSmartNormalizationEnabled(appContext, enabled)
+    }
+
     fun connect(context: Context) {
         val appContext = context.applicationContext
+        this.appContext = appContext
         if (userPrefs == null) {
             userPrefs = UserPreferences(appContext)
         }
+        FvkAudioEngine.setSmartNormalizationEnabled(appContext, userPrefs?.smartNormalization ?: false)
         if (controller != null || controllerFuture != null) return
 
         val token = SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))
@@ -71,13 +107,13 @@ object AudioPlayer {
                     wasPlaying = ctrl.isPlaying
 
                     val activeId = ctrl.currentMediaItem?.mediaId
-                    val activeSpeed = activeId?.let { trackSpeeds[it] }
-                        ?: sanitizeSpeed(ctrl.playbackParameters.speed)
+                    val activeEffects = activeId?.let { trackEffects[it] }
+                        ?: TrackAudioEffects(speed = sanitizeSpeed(ctrl.playbackParameters.speed))
                     if (activeId != null) {
-                        ctrl.setPlaybackSpeed(activeSpeed)
+                        applyEffectsToPlayer(ctrl, activeId, activeEffects)
                     }
 
-                    refreshStateFromController(ctrl, overrideSpeed = activeSpeed)
+                    refreshStateFromController(ctrl, overrideEffects = activeEffects)
 
                     ctrl.addListener(object : Player.Listener {
                         override fun onIsPlayingChanged(playing: Boolean) {
@@ -103,15 +139,20 @@ object AudioPlayer {
                                 userPrefs?.lastTrackId = newId
                                 userPrefs?.lastPositionMs = 0L
 
-                                val nextSpeed = trackSpeeds[newId] ?: 1f
-                                ctrl.setPlaybackSpeed(nextSpeed)
+                                val nextEffects = trackEffects[newId] ?: TrackAudioEffects()
+                                applyEffectsToPlayer(ctrl, newId, nextEffects)
                                 refreshStateFromController(
                                     ctrl,
                                     overrideTrackId = newId,
-                                    overrideSpeed = nextSpeed
+                                    overrideEffects = nextEffects
                                 )
                             } else {
-                                refreshStateFromController(ctrl, overrideTrackId = null, overrideSpeed = 1f)
+                                FvkAudioEngine.resetDsp()
+                                refreshStateFromController(
+                                    ctrl,
+                                    overrideTrackId = null,
+                                    overrideEffects = TrackAudioEffects()
+                                )
                             }
                         }
 
@@ -143,17 +184,22 @@ object AudioPlayer {
         _playbackState.value = PlaybackState()
     }
 
-    fun syncTrackSpeeds(tracks: List<Track>) {
-        trackSpeeds.clear()
+    fun syncTrackEffects(tracks: List<Track>) {
+        trackEffects.clear()
         tracks.forEach { track ->
-            trackSpeeds[track.id] = sanitizeSpeed(track.playbackSpeed)
+            trackEffects[track.id] = sanitizeEffects(track.audioEffects)
         }
+        FvkAudioEngine.syncTrackEffects(tracks)
+
         val ctrl = controller ?: return
         val curId = ctrl.currentMediaItem?.mediaId ?: return
-        val curSpeed = trackSpeeds[curId] ?: 1f
-        if (kotlin.math.abs(ctrl.playbackParameters.speed - curSpeed) > 0.01f) {
-            ctrl.setPlaybackSpeed(curSpeed)
-            _playbackState.update { it.copy(playbackSpeed = curSpeed) }
+        val curEffects = trackEffects[curId] ?: TrackAudioEffects()
+        val params = ctrl.playbackParameters
+        val paramsDiffer = abs(params.speed - curEffects.speed) > 0.01f ||
+                abs(params.pitch - curEffects.effectivePitch) > 0.01f
+        if (paramsDiffer || _playbackState.value.audioEffects != curEffects) {
+            applyEffectsToPlayer(ctrl, curId, curEffects)
+            _playbackState.update { it.copy(audioEffects = curEffects) }
         }
     }
 
@@ -217,14 +263,14 @@ object AudioPlayer {
     private fun refreshStateFromController(
         ctrl: MediaController,
         overrideTrackId: String? = ctrl.currentMediaItem?.mediaId,
-        overrideSpeed: Float? = null
+        overrideEffects: TrackAudioEffects? = null
     ) {
         val (prevId, nextId) = computeAdjacentTrackIds(ctrl)
         val repeatOne = ctrl.repeatMode == Player.REPEAT_MODE_ONE
         val shuffle = !repeatOne && ctrl.shuffleModeEnabled
-        val resolvedSpeed = overrideSpeed
-            ?: overrideTrackId?.let { trackSpeeds[it] }
-            ?: sanitizeSpeed(ctrl.playbackParameters.speed)
+        val resolvedEffects = overrideEffects
+            ?: overrideTrackId?.let { trackEffects[it] }
+            ?: TrackAudioEffects(speed = sanitizeSpeed(ctrl.playbackParameters.speed))
 
         _playbackState.value = PlaybackState(
             isConnected = true,
@@ -232,10 +278,13 @@ object AudioPlayer {
             isPlaying = ctrl.isPlaying,
             shuffleEnabled = shuffle,
             repeatOneEnabled = repeatOne,
-            playbackSpeed = if (overrideTrackId != null) resolvedSpeed else 1f,
+            audioEffects = if (overrideTrackId != null) resolvedEffects else TrackAudioEffects(),
             previousTrackId = prevId,
             nextTrackId = nextId
         )
+        if (nextId != null) {
+            FvkAudioEngine.prefetchGainIfNeeded(appContext, nextId)
+        }
     }
 
     private fun Track.toMediaItem(): MediaItem {
@@ -273,8 +322,12 @@ object AudioPlayer {
             return
         }
 
-        tracks.forEach { trackSpeeds[it.id] = sanitizeSpeed(it.playbackSpeed) }
-        val targetSpeed = trackSpeeds[clickedTrack.id] ?: sanitizeSpeed(clickedTrack.playbackSpeed)
+        tracks.forEach {
+            val clean = sanitizeEffects(it.audioEffects)
+            trackEffects[it.id] = clean
+            FvkAudioEngine.putTrackEffects(it.id, clean, file = it.file, gainDb = it.gainDb)
+        }
+        val targetEffects = trackEffects[clickedTrack.id] ?: sanitizeEffects(clickedTrack.audioEffects)
 
         disableRepeatOneInternal(ctrl)
         val shuffle = userPrefs?.shuffleEnabled ?: false
@@ -282,7 +335,7 @@ object AudioPlayer {
 
         val startIndex = tracks.indexOfFirst { it.id == clickedTrack.id }.coerceAtLeast(0)
         ctrl.setMediaItems(tracks.map { it.toMediaItem() }, startIndex, 0L)
-        ctrl.setPlaybackSpeed(targetSpeed)
+        applyEffectsToPlayer(ctrl, clickedTrack.id,targetEffects)
         ctrl.prepare()
         ctrl.play()
 
@@ -292,7 +345,7 @@ object AudioPlayer {
         refreshStateFromController(
             ctrl,
             overrideTrackId = clickedTrack.id,
-            overrideSpeed = targetSpeed
+            overrideEffects = targetEffects
         )
     }
 
@@ -300,20 +353,24 @@ object AudioPlayer {
         val ctrl = controller ?: return
         if (ctrl.mediaItemCount > 0) return
 
-        tracks.forEach { trackSpeeds[it.id] = sanitizeSpeed(it.playbackSpeed) }
+        tracks.forEach {
+            val clean = sanitizeEffects(it.audioEffects)
+            trackEffects[it.id] = clean
+            FvkAudioEngine.putTrackEffects(it.id, clean, file = it.file, gainDb = it.gainDb)
+        }
         val startIndex = tracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
         val safePosition = positionMs.coerceAtLeast(0L)
-        val targetSpeed = trackSpeeds[track.id] ?: sanitizeSpeed(track.playbackSpeed)
+        val targetEffects = trackEffects[track.id] ?: sanitizeEffects(track.audioEffects)
 
         applySavedModesToController(ctrl)
         ctrl.setMediaItems(tracks.map { it.toMediaItem() }, startIndex, safePosition)
-        ctrl.setPlaybackSpeed(targetSpeed)
+        applyEffectsToPlayer(ctrl, track.id,targetEffects)
         ctrl.prepare()
 
         refreshStateFromController(
             ctrl,
             overrideTrackId = track.id,
-            overrideSpeed = targetSpeed
+            overrideEffects = targetEffects
         )
     }
 
@@ -347,13 +404,14 @@ object AudioPlayer {
         refreshStateFromController(ctrl)
     }
 
-    fun setCurrentTrackSpeed(trackId: String, speed: Float) {
-        val clamped = sanitizeSpeed(speed)
-        trackSpeeds[trackId] = clamped
+    fun setCurrentTrackEffects(trackId: String, effects: TrackAudioEffects) {
+        val clean = sanitizeEffects(effects)
+        trackEffects[trackId] = clean
+        FvkAudioEngine.putTrackEffects(trackId, clean)
         val ctrl = controller ?: return
         if (ctrl.currentMediaItem?.mediaId == trackId) {
-            ctrl.setPlaybackSpeed(clamped)
-            _playbackState.update { it.copy(playbackSpeed = clamped) }
+            applyEffectsToPlayer(ctrl, trackId,clean)
+            _playbackState.update { it.copy(audioEffects = clean) }
         }
     }
 
@@ -387,7 +445,10 @@ object AudioPlayer {
     }
 
     fun updateTrackInQueue(track: Track, resetPositionIfCurrent: Boolean = false) {
-        trackSpeeds[track.id] = sanitizeSpeed(track.playbackSpeed)
+        val clean = sanitizeEffects(track.audioEffects)
+        trackEffects[track.id] = clean
+        FvkAudioEngine.putTrackEffects(track.id, clean, file = track.file, gainDb = track.gainDb)
+
         val ctrl = controller ?: return
         val newItem = track.toMediaItem()
 
@@ -424,14 +485,14 @@ object AudioPlayer {
         }
 
         if (ctrl.currentMediaItem?.mediaId == track.id) {
-            val speed = trackSpeeds[track.id] ?: 1f
-            ctrl.setPlaybackSpeed(speed)
-            refreshStateFromController(ctrl, overrideSpeed = speed)
+            applyEffectsToPlayer(ctrl, track.id, clean)
+            refreshStateFromController(ctrl, overrideEffects = clean)
         }
     }
 
     fun removeTrackFromQueue(trackId: String) {
-        trackSpeeds.remove(trackId)
+        trackEffects.remove(trackId)
+        FvkAudioEngine.removeTrackEffects(trackId)
         val ctrl = controller ?: return
         for (i in 0 until ctrl.mediaItemCount) {
             if (ctrl.getMediaItemAt(i).mediaId == trackId) {
@@ -441,14 +502,19 @@ object AudioPlayer {
         }
         if (ctrl.mediaItemCount == 0) {
             userPrefs?.clearLastPlaybackSession()
-            refreshStateFromController(ctrl, overrideTrackId = null, overrideSpeed = 1f)
+            FvkAudioEngine.resetDsp()
+            refreshStateFromController(ctrl, overrideTrackId = null, overrideEffects = TrackAudioEffects())
         } else {
             refreshStateFromController(ctrl)
         }
     }
 
     fun updateQueueAroundCurrent(newTracks: List<Track>) {
-        newTracks.forEach { trackSpeeds[it.id] = sanitizeSpeed(it.playbackSpeed) }
+        newTracks.forEach {
+            val clean = sanitizeEffects(it.audioEffects)
+            trackEffects[it.id] = clean
+            FvkAudioEngine.putTrackEffects(it.id, clean, file = it.file, gainDb = it.gainDb)
+        }
         val ctrl = controller ?: return
         val curId = _playbackState.value.currentTrackId ?: return
         val newCurrentIdx = newTracks.indexOfFirst { it.id == curId }
@@ -477,18 +543,19 @@ object AudioPlayer {
 
     fun stopAndClear() {
         userPrefs?.clearLastPlaybackSession()
+        FvkAudioEngine.resetDsp()
         val ctrl = controller
         ctrl?.stop()
         ctrl?.clearMediaItems()
         wasPlaying = false
         if (ctrl != null) {
-            refreshStateFromController(ctrl, overrideTrackId = null, overrideSpeed = 1f)
+            refreshStateFromController(ctrl, overrideTrackId = null, overrideEffects = TrackAudioEffects())
         } else {
             _playbackState.update {
                 it.copy(
                     currentTrackId = null,
                     isPlaying = false,
-                    playbackSpeed = 1f,
+                    audioEffects = TrackAudioEffects(),
                     previousTrackId = null,
                     nextTrackId = null
                 )

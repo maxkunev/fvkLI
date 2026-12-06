@@ -7,6 +7,7 @@ import com.example.fvkli.models.Playlist
 import com.example.fvkli.models.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.example.fvkli.models.TrackAudioEffects
 
 data class LibrarySnapshot(
     val tracks: List<Track> = emptyList(),
@@ -67,12 +68,12 @@ object LibraryRepository {
         loadLibrarySync(context)
     }
 
-    suspend fun updateTrackPlaybackSpeed(
+    suspend fun updateTrackAudioEffects(
         context: Context,
         id: String,
-        speed: Float
+        effects: TrackAudioEffects
     ) = withContext(Dispatchers.IO) {
-        TrackStorage.updateTrackPlaybackSpeedSync(context, id, speed)
+        TrackStorage.updateTrackAudioEffectsSync(context, id, effects)
     }
     suspend fun assignTracksToPlaylist(
         context: Context,

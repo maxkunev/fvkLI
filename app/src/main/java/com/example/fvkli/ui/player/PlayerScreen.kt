@@ -51,10 +51,9 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistRemove
-import androidx.compose.material.icons.rounded.RepeatOne
-import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
@@ -74,6 +73,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -82,11 +82,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -100,16 +103,18 @@ import com.example.fvkli.player.AudioPlayer
 import com.example.fvkli.ui.components.common.FloatingMenuCard
 import com.example.fvkli.ui.components.common.FloatingMenuDivider
 import com.example.fvkli.ui.components.common.FloatingMenuRow
+import com.example.fvkli.ui.components.common.PlaybackIcons
 import com.example.fvkli.ui.theme.FvkColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import androidx.compose.ui.text.style.TextAlign
-import com.example.fvkli.ui.components.common.PlaybackIcons
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
-private val SPEED_PRESETS = listOf(0.75f, 1.0f, 1.5f, 2.0f)
+import com.example.fvkli.models.TrackAudioEffects
+import com.example.fvkli.ui.components.common.FloatingMenuToggleRow
+
+private val SPEED_PRESETS = listOf(0.75f, 1.25f, 1.5f, 2.0f)
+private const val SLOWED_DEFAULT_SPEED = 0.85f
+private const val SPED_UP_DEFAULT_SPEED = 1.20f
 
 @Composable
 fun PlayerScreen(
@@ -120,14 +125,17 @@ fun PlayerScreen(
     isPlaying: Boolean,
     isShuffleEnabled: Boolean,
     isRepeatOneEnabled: Boolean,
-    playbackSpeed: Float,
+    audioEffects: TrackAudioEffects,
+    onAudioEffectsChange: (TrackAudioEffects, Boolean) -> Unit,
+    verticalCoverSwipe: Boolean = false,
     onPrevious: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onToggleShuffle: () -> Unit,
     onToggleRepeatOne: () -> Unit,
-    onPlaybackSpeedChange: (Float, Boolean) -> Unit,
     onEdit: (Track) -> Unit = {},
+    smartNormalizationEnabled: Boolean = false,
+    onToggleSmartNormalization: () -> Unit = {},
     onAddOrMoveToPlaylist: (Track) -> Unit = {},
     onRemoveFromPlaylist: (Track) -> Unit = {},
     onDelete: (Track) -> Unit = {},
@@ -161,6 +169,12 @@ fun PlayerScreen(
     val activeTrack = displayedTrack
     if ((!visible && expandProgress.value == 0f) || activeTrack == null) return
 
+    fun resetAllSpeedAndEffects() {
+        onAudioEffectsChange(TrackAudioEffects(), true)
+    }
+
+
+
     fun triggerClose() {
         showMoreMenu = false
         showSpeedPopup = false
@@ -182,7 +196,7 @@ fun PlayerScreen(
     val isAnimating = p < 0.995f
     val innerScale = 0.94f + 0.06f * p
 
-    val offsetX = remember { Animatable(0f) }
+    val swipeOffset = remember { Animatable(0f) }
     val swipeThresholdPx = with(density) { 96.dp.toPx() }
 
     val bgEntryAlpha = remember { Animatable(0f) }
@@ -194,13 +208,17 @@ fun PlayerScreen(
     }
 
     var settledTrackId by remember { mutableStateOf(activeTrack.id) }
-    val activeOffsetX = if (activeTrack.id != settledTrackId) 0f else offsetX.value
+    val activeSwipeOffset = if (activeTrack.id != settledTrackId) 0f else swipeOffset.value
 
     LaunchedEffect(activeTrack.id) {
         showMoreMenu = false
         showSpeedPopup = false
-        offsetX.snapTo(0f)
+        swipeOffset.snapTo(0f)
         settledTrackId = activeTrack.id
+    }
+
+    LaunchedEffect(verticalCoverSwipe) {
+        swipeOffset.snapTo(0f)
     }
 
     var positionMs by remember(activeTrack.id) { mutableLongStateOf(AudioPlayer.getCurrentPosition()) }
@@ -270,7 +288,8 @@ fun PlayerScreen(
                 .background(FvkColors.Background)
                 .onGloballyPositioned { sheetBottomY = it.boundsInWindow().bottom }
                 .pointerInput(Unit) {}
-                .pointerInput(maxTravelPx) {
+                .pointerInput(maxTravelPx, verticalCoverSwipe) {
+                    if (verticalCoverSwipe) return@pointerInput
                     detectVerticalDragGestures(
                         onDragEnd = {
                             if (expandProgress.value < 0.78f) {
@@ -416,50 +435,101 @@ fun PlayerScreen(
                 Spacer(modifier = Modifier.weight(0.5f))
 
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                    val sideCoverAlpha = if (p >= 0.995f && activeOffsetX != 0f) 1f else 0f
+                    val sideCoverAlpha = if (p >= 0.995f && activeSwipeOffset != 0f) 1f else 0f
                     val cardSize = minOf((maxWidth - 56.dp).coerceAtLeast(120.dp), maxCoverByHeight)
                     val gap = 34.dp
                     val stepPx = with(density) { (cardSize + gap).toPx() }
+                    val dragFraction = (abs(activeSwipeOffset) / stepPx).coerceIn(0f, 1f)
+
+                    val activeCardAlpha = if (verticalCoverSwipe) {
+                        (1f - dragFraction * 0.55f).coerceIn(0.35f, 1f)
+                    } else {
+                        1f
+                    }
+                    val prevCardAlpha = if (verticalCoverSwipe) {
+                        if (p >= 0.995f && activeSwipeOffset > 0f) (dragFraction * 1.25f).coerceIn(0f, 1f) else 0f
+                    } else {
+                        sideCoverAlpha
+                    }
+                    val nextCardAlpha = if (verticalCoverSwipe) {
+                        if (p >= 0.995f && activeSwipeOffset < 0f) (dragFraction * 1.25f).coerceIn(0f, 1f) else 0f
+                    } else {
+                        sideCoverAlpha
+                    }
+
+                    fun finishCoverSwipe() {
+                        scope.launch {
+                            when {
+                                swipeOffset.value < -swipeThresholdPx && nextTrack != null -> {
+                                    swipeOffset.animateTo(-stepPx, tween(200))
+                                    onNext()
+                                    delay(400L)
+                                    if (swipeOffset.value != 0f) swipeOffset.animateTo(0f, spring())
+                                }
+                                swipeOffset.value > swipeThresholdPx && previousTrack != null -> {
+                                    swipeOffset.animateTo(stepPx, tween(200))
+                                    onPrevious()
+                                    delay(400L)
+                                    if (swipeOffset.value != 0f) swipeOffset.animateTo(0f, spring())
+                                }
+                                else -> {
+                                    swipeOffset.animateTo(0f, spring())
+                                }
+                            }
+                        }
+                    }
 
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .pointerInput(activeTrack.id, nextTrack != null, previousTrack != null) {
-                                detectHorizontalDragGestures(
-                                    onDragEnd = {
-                                        scope.launch {
-                                            when {
-                                                offsetX.value < -swipeThresholdPx && nextTrack != null -> {
-                                                    offsetX.animateTo(-stepPx, tween(200))
-                                                    onNext()
-                                                    delay(400L)
-                                                    if (offsetX.value != 0f) offsetX.animateTo(0f, spring())
-                                                }
-                                                offsetX.value > swipeThresholdPx && previousTrack != null -> {
-                                                    offsetX.animateTo(stepPx, tween(200))
-                                                    onPrevious()
-                                                    delay(400L)
-                                                    if (offsetX.value != 0f) offsetX.animateTo(0f, spring())
-                                                }
-                                                else -> {
-                                                    offsetX.animateTo(0f, spring())
-                                                }
+                            .then(
+                                if (verticalCoverSwipe) {
+                                    Modifier
+                                        .height(cardSize + 24.dp)
+                                        .clipToBounds()
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .pointerInput(
+                                activeTrack.id,
+                                nextTrack != null,
+                                previousTrack != null,
+                                verticalCoverSwipe
+                            ) {
+                                if (verticalCoverSwipe) {
+                                    detectVerticalDragGestures(
+                                        onDragEnd = ::finishCoverSwipe,
+                                        onDragCancel = {
+                                            scope.launch { swipeOffset.animateTo(0f, spring()) }
+                                        },
+                                        onVerticalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            val canDrag = (dragAmount < 0 && nextTrack != null) ||
+                                                    (dragAmount > 0 && previousTrack != null)
+                                            val factor = if (canDrag) 1f else 0.25f
+                                            scope.launch {
+                                                swipeOffset.snapTo(swipeOffset.value + dragAmount * factor)
                                             }
                                         }
-                                    },
-                                    onDragCancel = {
-                                        scope.launch { offsetX.animateTo(0f, spring()) }
-                                    },
-                                    onHorizontalDrag = { change, dragAmount ->
-                                        change.consume()
-                                        val canDrag = (dragAmount < 0 && nextTrack != null) ||
-                                                (dragAmount > 0 && previousTrack != null)
-                                        val factor = if (canDrag) 1f else 0.25f
-                                        scope.launch {
-                                            offsetX.snapTo(offsetX.value + dragAmount * factor)
+                                    )
+                                } else {
+                                    detectHorizontalDragGestures(
+                                        onDragEnd = ::finishCoverSwipe,
+                                        onDragCancel = {
+                                            scope.launch { swipeOffset.animateTo(0f, spring()) }
+                                        },
+                                        onHorizontalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            val canDrag = (dragAmount < 0 && nextTrack != null) ||
+                                                    (dragAmount > 0 && previousTrack != null)
+                                            val factor = if (canDrag) 1f else 0.25f
+                                            scope.launch {
+                                                swipeOffset.snapTo(swipeOffset.value + dragAmount * factor)
+                                            }
                                         }
-                                    }
-                                )
+                                    )
+                                }
                             },
                         contentAlignment = Alignment.Center
                     ) {
@@ -468,9 +538,12 @@ fun PlayerScreen(
                                 CoverCard(
                                     track = previousTrack,
                                     modifier = Modifier
-                                        .graphicsLayer { alpha = sideCoverAlpha }
+                                        .graphicsLayer { alpha = prevCardAlpha }
                                         .size(cardSize)
-                                        .offset { IntOffset((-stepPx + activeOffsetX).roundToInt(), 0) }
+                                        .offset {
+                                            val delta = (-stepPx + activeSwipeOffset).roundToInt()
+                                            if (verticalCoverSwipe) IntOffset(0, delta) else IntOffset(delta, 0)
+                                        }
                                 )
                             }
                         }
@@ -478,8 +551,12 @@ fun PlayerScreen(
                         CoverCard(
                             track = activeTrack,
                             modifier = Modifier
+                                .graphicsLayer { alpha = activeCardAlpha }
                                 .size(cardSize)
-                                .offset { IntOffset(activeOffsetX.roundToInt(), 0) }
+                                .offset {
+                                    val delta = activeSwipeOffset.roundToInt()
+                                    if (verticalCoverSwipe) IntOffset(0, delta) else IntOffset(delta, 0)
+                                }
                         )
 
                         if (nextTrack != null) {
@@ -487,16 +564,28 @@ fun PlayerScreen(
                                 CoverCard(
                                     track = nextTrack,
                                     modifier = Modifier
-                                        .graphicsLayer { alpha = sideCoverAlpha }
+                                        .graphicsLayer { alpha = nextCardAlpha }
                                         .size(cardSize)
-                                        .offset { IntOffset((stepPx + activeOffsetX).roundToInt(), 0) }
+                                        .offset {
+                                            val delta = (stepPx + activeSwipeOffset).roundToInt()
+                                            if (verticalCoverSwipe) IntOffset(0, delta) else IntOffset(delta, 0)
+                                        }
                                 )
                             }
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(if (compactHeight) 12.dp else 28.dp))
+                Spacer(
+                    modifier = Modifier.height(
+                        when {
+                            compactHeight && verticalCoverSwipe -> 4.dp
+                            compactHeight -> 12.dp
+                            verticalCoverSwipe -> 16.dp
+                            else -> 28.dp
+                        }
+                    )
+                )
 
                 Column(
                     modifier = Modifier
@@ -617,12 +706,13 @@ fun PlayerScreen(
                         PlaybackModesRow(
                             isShuffleEnabled = isShuffleEnabled,
                             isRepeatOneEnabled = isRepeatOneEnabled,
-                            playbackSpeed = playbackSpeed,
+                            playbackSpeed = audioEffects.speed,
+                            hasActiveEffects = audioEffects.hasActiveEffects,
                             isSpeedPopupOpen = showSpeedPopup,
                             onToggleShuffle = onToggleShuffle,
                             onToggleRepeatOne = onToggleRepeatOne,
                             onSpeedClick = { showSpeedPopup = true },
-                            onSpeedReset = { onPlaybackSpeedChange(1f, true) }
+                            onSpeedReset = ::resetAllSpeedAndEffects
                         )
                     }
                 }
@@ -660,8 +750,9 @@ fun PlayerScreen(
                     contentAlignment = Alignment.BottomCenter
                 ) {
                     SpeedControlPopup(
-                        speed = playbackSpeed,
-                        onSpeedChange = { value, persist -> onPlaybackSpeedChange(value, persist) },
+                        audioEffects = audioEffects,
+                        onAudioEffectsChange = onAudioEffectsChange,
+                        onResetAll = ::resetAllSpeedAndEffects,
                         modifier = Modifier.padding(
                             start = 24.dp,
                             end = 24.dp,
@@ -715,6 +806,12 @@ fun PlayerScreen(
                             }
                         }
                         FloatingMenuDivider()
+                        FloatingMenuToggleRow(
+                            text = "Normalization",
+                            checked = smartNormalizationEnabled,
+                            onToggle = onToggleSmartNormalization
+                        )
+                        FloatingMenuDivider()
                         FloatingMenuRow("Edit", Icons.Filled.Edit) {
                             showMoreMenu = false
                             onEdit(activeTrack)
@@ -737,6 +834,7 @@ private fun PlaybackModesRow(
     isShuffleEnabled: Boolean,
     isRepeatOneEnabled: Boolean,
     playbackSpeed: Float,
+    hasActiveEffects: Boolean,
     isSpeedPopupOpen: Boolean,
     onToggleShuffle: () -> Unit,
     onToggleRepeatOne: () -> Unit,
@@ -745,7 +843,7 @@ private fun PlaybackModesRow(
 ) {
     val haptic = LocalHapticFeedback.current
     val itemShape = remember { RoundedCornerShape(12.dp) }
-    val isCustomSpeed = abs(playbackSpeed - 1f) > 0.01f
+    val isModified = abs(playbackSpeed - 1f) > 0.01f || hasActiveEffects
 
     val shuffleTint by animateColorAsState(
         targetValue = if (isShuffleEnabled) FvkColors.Accent else Color.White.copy(alpha = 0.65f),
@@ -753,7 +851,7 @@ private fun PlaybackModesRow(
         label = "shuffleTint"
     )
     val speedTint by animateColorAsState(
-        targetValue = if (isCustomSpeed || isSpeedPopupOpen) FvkColors.Accent else Color.White.copy(alpha = 0.72f),
+        targetValue = if (isModified || isSpeedPopupOpen) FvkColors.Accent else Color.White.copy(alpha = 0.72f),
         animationSpec = tween(160),
         label = "speedTint"
     )
@@ -793,19 +891,19 @@ private fun PlaybackModesRow(
         Box(
             modifier = Modifier
                 .widthIn(min = 52.dp)
-                .height(44.dp)
+                .height(40.dp)
                 .clip(itemShape)
                 .background(speedOpenBg)
                 .combinedClickable(
                     onClick = onSpeedClick,
                     onLongClick = {
-                        if (isCustomSpeed) {
+                        if (isModified) {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             onSpeedReset()
                         }
                     }
                 )
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = 10.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -839,16 +937,31 @@ private fun PlaybackModesRow(
 
 @Composable
 private fun SpeedControlPopup(
-    speed: Float,
-    onSpeedChange: (Float, Boolean) -> Unit,
+    audioEffects: TrackAudioEffects,
+    onAudioEffectsChange: (TrackAudioEffects, Boolean) -> Unit,
+    onResetAll: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
-    var sliderSpeed by remember(speed) { mutableFloatStateOf(speed) }
-    val isCustom = abs(sliderSpeed - 1f) > 0.01f
+    var sliderSpeed by remember { mutableFloatStateOf(audioEffects.speed) }
+    var isDraggingSlider by remember { mutableStateOf(false) }
+
+    LaunchedEffect(audioEffects.speed, isDraggingSlider) {
+        if (!isDraggingSlider) {
+            sliderSpeed = audioEffects.speed
+        }
+    }
+
+    val isCustomSpeed = abs(sliderSpeed - 1f) > 0.01f
+    val isSlowedActive = audioEffects.isPitchLinked && sliderSpeed < 0.99f
+    val isSpedUpActive = audioEffects.isPitchLinked && sliderSpeed > 1.01f
+    val hasAnyModification = isCustomSpeed ||
+            audioEffects.isPitchLinked ||
+            audioEffects.reverbEnabled ||
+            audioEffects.bassEnabled
 
     val resetColor by animateColorAsState(
-        targetValue = if (isCustom) FvkColors.TextSecondary else FvkColors.TextMuted.copy(alpha = 0.35f),
+        targetValue = if (hasAnyModification) FvkColors.TextSecondary else FvkColors.TextMuted.copy(alpha = 0.35f),
         animationSpec = tween(150),
         label = "resetColor"
     )
@@ -873,56 +986,165 @@ private fun SpeedControlPopup(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
+                    text = "Effects",
+                    color = FvkColors.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+
+                Text(
+                    text = "Reset",
+                    color = resetColor,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(enabled = hasAnyModification) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            isDraggingSlider = false
+                            sliderSpeed = 1f
+                            onResetAll()
+                        }
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                EffectChip(
+                    label = "Slowed",
+                    selected = isSlowedActive,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        isDraggingSlider = false
+                        val next = if (isSlowedActive) {
+                            audioEffects.copy(speed = 1f, isPitchLinked = false)
+                        } else {
+                            audioEffects.copy(speed = SLOWED_DEFAULT_SPEED, isPitchLinked = true)
+                        }
+                        sliderSpeed = next.speed
+                        onAudioEffectsChange(next, true)
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+
+                Spacer(modifier = Modifier.width(6.dp))
+
+                EffectChip(
+                    label = "Sped Up",
+                    selected = isSpedUpActive,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        isDraggingSlider = false
+                        val next = if (isSpedUpActive) {
+                            audioEffects.copy(speed = 1f, isPitchLinked = false)
+                        } else {
+                            audioEffects.copy(speed = SPED_UP_DEFAULT_SPEED, isPitchLinked = true)
+                        }
+                        sliderSpeed = next.speed
+                        onAudioEffectsChange(next, true)
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(20.dp)
+                        .background(Color.White.copy(alpha = 0.14f))
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+
+                EffectChip(
+                    label = "Reverb",
+                    selected = audioEffects.reverbEnabled,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onAudioEffectsChange(
+                            audioEffects.copy(
+                                speed = sliderSpeed,
+                                reverbEnabled = !audioEffects.reverbEnabled
+                            ),
+                            true
+                        )
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+
+                Spacer(modifier = Modifier.width(6.dp))
+
+                EffectChip(
+                    label = "Bass",
+                    selected = audioEffects.bassEnabled,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onAudioEffectsChange(
+                            audioEffects.copy(
+                                speed = sliderSpeed,
+                                bassEnabled = !audioEffects.bassEnabled
+                            ),
+                            true
+                        )
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            HorizontalDivider(
+                color = FvkColors.Divider,
+                modifier = Modifier.padding(vertical = 10.dp)
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
                     text = "Playback speed",
                     color = FvkColors.TextPrimary,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold
                 )
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = "Reset",
-                        color = resetColor,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(enabled = isCustom) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                sliderSpeed = 1f
-                                onSpeedChange(1f, true)
-                            }
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                    )
-
-                    Text(
-                        text = formatPlaybackSpeed(sliderSpeed),
-                        color = if (isCustom) FvkColors.Accent else FvkColors.TextPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.End
-                    )
-                }
+                Text(
+                    text = formatPlaybackSpeed(sliderSpeed),
+                    color = if (isCustomSpeed) FvkColors.Accent else FvkColors.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.End
+                )
             }
 
             Spacer(modifier = Modifier.height(4.dp))
 
             Slider(
-                value = sliderSpeed,
-                onValueChange = { raw ->
-                    val snapped = AudioPlayer.sanitizeSpeed(raw)
+                value = speedToSliderProgress(sliderSpeed),
+                onValueChange = { progress ->
+                    isDraggingSlider = true
+                    val snapped = sliderProgressToSpeed(progress)
                     if (abs(snapped - sliderSpeed) >= 0.049f) {
                         sliderSpeed = snapped
-                        onSpeedChange(snapped, false)
+                        onAudioEffectsChange(audioEffects.copy(speed = snapped), false)
                     }
                 },
                 onValueChangeFinished = {
-                    onSpeedChange(sliderSpeed, true)
+                    isDraggingSlider = false
+                    val keepPitchLink = audioEffects.isPitchLinked && abs(sliderSpeed - 1f) > 0.01f
+                    onAudioEffectsChange(
+                        audioEffects.copy(
+                            speed = sliderSpeed,
+                            isPitchLinked = keepPitchLink
+                        ),
+                        true
+                    )
                 },
-                valueRange = AudioPlayer.MIN_SPEED..AudioPlayer.MAX_SPEED,
+                valueRange = 0f..1f,
                 modifier = Modifier.fillMaxWidth(),
                 colors = SliderDefaults.colors(
                     thumbColor = FvkColors.TextPrimary,
@@ -931,13 +1153,25 @@ private fun SpeedControlPopup(
                 )
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("0.5x", color = FvkColors.TextMuted, fontSize = 11.sp)
-                Text("1x", color = FvkColors.TextMuted, fontSize = 11.sp)
-                Text("4x", color = FvkColors.TextMuted, fontSize = 11.sp)
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "0.5x",
+                    color = FvkColors.TextMuted,
+                    fontSize = 11.sp,
+                    modifier = Modifier.align(Alignment.CenterStart)
+                )
+                Text(
+                    text = "1x",
+                    color = FvkColors.TextMuted,
+                    fontSize = 11.sp,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+                Text(
+                    text = "4x",
+                    color = FvkColors.TextMuted,
+                    fontSize = 11.sp,
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                )
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -947,13 +1181,53 @@ private fun SpeedControlPopup(
                 currentSpeed = sliderSpeed,
                 onSelect = { preset ->
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    isDraggingSlider = false
                     sliderSpeed = preset
-                    onSpeedChange(preset, true)
+                    onAudioEffectsChange(audioEffects.copy(speed = preset), true)
                 }
             )
         }
     }
 }
+
+@Composable
+private fun EffectChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val chipShape = remember { RoundedCornerShape(10.dp) }
+    Box(
+        modifier = modifier
+            .height(34.dp)
+            .clip(chipShape)
+            .background(
+                if (selected) FvkColors.Accent.copy(alpha = 0.22f)
+                else Color.White.copy(alpha = 0.07f)
+            )
+            .border(
+                width = 1.dp,
+                color = if (selected) FvkColors.Accent.copy(alpha = 0.55f)
+                else Color.White.copy(alpha = 0.08f),
+                shape = chipShape
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 2.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (selected) FvkColors.Accent else FvkColors.TextPrimary,
+            fontSize = 11.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
 @Composable
 private fun PresetSpeedRow(
     presets: List<Float>,
@@ -995,6 +1269,25 @@ private fun PresetSpeedRow(
             }
         }
     }
+}
+
+private fun speedToSliderProgress(speed: Float): Float {
+    val clamped = speed.coerceIn(AudioPlayer.MIN_SPEED, AudioPlayer.MAX_SPEED)
+    return if (clamped <= 1f) {
+        ((clamped - AudioPlayer.MIN_SPEED) / (1f - AudioPlayer.MIN_SPEED)) * 0.5f
+    } else {
+        0.5f + ((clamped - 1f) / (AudioPlayer.MAX_SPEED - 1f)) * 0.5f
+    }.coerceIn(0f, 1f)
+}
+
+private fun sliderProgressToSpeed(progress: Float): Float {
+    val p = progress.coerceIn(0f, 1f)
+    val raw = if (p <= 0.5f) {
+        AudioPlayer.MIN_SPEED + (p / 0.5f) * (1f - AudioPlayer.MIN_SPEED)
+    } else {
+        1f + ((p - 0.5f) / 0.5f) * (AudioPlayer.MAX_SPEED - 1f)
+    }
+    return AudioPlayer.sanitizeSpeed(raw)
 }
 
 private fun formatPlaybackSpeed(speed: Float): String {

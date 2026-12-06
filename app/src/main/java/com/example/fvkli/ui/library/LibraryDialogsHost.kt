@@ -36,7 +36,11 @@ fun LibraryDialogsHost(
                 onUrlChange = viewModel::onAddLinkUrlChange,
                 playlists = uiState.playlists,
                 selectedPlaylistId = uiState.downloadTargetPlaylistId,
+                isCreatingNewPlaylist = uiState.isCreatingDownloadPlaylist,
+                newPlaylistName = uiState.newDownloadPlaylistName,
                 onSelectPlaylistId = viewModel::onDownloadTargetPlaylistChange,
+                onSelectCreateNewPlaylist = viewModel::onSelectCreateDownloadPlaylist,
+                onNewPlaylistNameChange = viewModel::onNewDownloadPlaylistNameChange,
                 onDismiss = viewModel::dismissDialog,
                 onDownloadClick = {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&

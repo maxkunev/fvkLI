@@ -63,6 +63,7 @@ fun MiniPlayer(
     isShuffleEnabled: Boolean,
     isRepeatOneEnabled: Boolean,
     playbackSpeed: Float,
+    hasActiveEffects: Boolean = false,
     onClick: () -> Unit,
     onPrevious: () -> Unit,
     onPlayPause: () -> Unit,
@@ -74,7 +75,7 @@ fun MiniPlayer(
         displayedTrack = track
     }
 
-    val isCustomSpeed = abs(playbackSpeed - 1f) > 0.01f
+    val isAudioModified = abs(playbackSpeed - 1f) > 0.01f || hasActiveEffects
     val inactiveIndicator = Color.White.copy(alpha = 0.28f)
 
     AnimatedVisibility(
@@ -205,7 +206,7 @@ fun MiniPlayer(
                         Icon(
                             imageVector = Icons.Rounded.Speed,
                             contentDescription = null,
-                            tint = if (isCustomSpeed) FvkColors.Accent else inactiveIndicator,
+                            tint = if (isAudioModified) FvkColors.Accent else inactiveIndicator,
                             modifier = Modifier.size(12.dp)
                         )
                         Icon(

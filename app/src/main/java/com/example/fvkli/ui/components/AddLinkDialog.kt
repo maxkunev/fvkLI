@@ -45,7 +45,11 @@ fun AddLinkDialog(
     onDownloadClick: () -> Unit,
     playlists: List<Playlist> = emptyList(),
     selectedPlaylistId: String? = null,
-    onSelectPlaylistId: (String?) -> Unit = {}
+    isCreatingNewPlaylist: Boolean = false,
+    newPlaylistName: String = "",
+    onSelectPlaylistId: (String?) -> Unit = {},
+    onSelectCreateNewPlaylist: () -> Unit = {},
+    onNewPlaylistNameChange: (String) -> Unit = {}
 ) {
     val clipboardManager = LocalClipboardManager.current
 
@@ -81,7 +85,7 @@ fun AddLinkDialog(
                     onValueChange = onUrlChange,
                     placeholder = {
                         Text(
-                            text = "YouTube or TikTok link",
+                            text = "YouTube, TikTok or SoundCloud link",
                             color = FvkColors.TextHint,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -120,15 +124,19 @@ fun AddLinkDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                if (playlists.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    PlaylistDestinationSelector(
-                        playlists = playlists,
-                        selectedPlaylistId = selectedPlaylistId,
-                        enabled = true,
-                        onSelect = onSelectPlaylistId
-                    )
-                }
+                Spacer(modifier = Modifier.height(12.dp))
+
+                PlaylistDestinationSelector(
+                    playlists = playlists,
+                    selectedPlaylistId = selectedPlaylistId,
+                    enabled = true,
+                    allowCreateNew = true,
+                    isCreatingNew = isCreatingNewPlaylist,
+                    newPlaylistName = newPlaylistName,
+                    onSelect = onSelectPlaylistId,
+                    onSelectCreateNew = onSelectCreateNewPlaylist,
+                    onNewPlaylistNameChange = onNewPlaylistNameChange
+                )
 
                 Spacer(modifier = Modifier.height(20.dp))
 
@@ -146,7 +154,8 @@ fun AddLinkDialog(
 
                     Spacer(modifier = Modifier.width(8.dp))
 
-                    val downloadEnabled = url.isNotBlank()
+                    val downloadEnabled = url.isNotBlank() &&
+                            (!isCreatingNewPlaylist || newPlaylistName.isNotBlank())
                     TextButton(
                         onClick = onDownloadClick,
                         enabled = downloadEnabled

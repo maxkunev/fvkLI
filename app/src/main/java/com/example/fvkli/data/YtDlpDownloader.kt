@@ -184,6 +184,8 @@ object YtDlpDownloader {
                 .toMutableSet()
 
             val isPlaylist = entries.size > 1 || task.pendingItems.isNotEmpty()
+            val shouldResolveByName = task.targetPlaylistId == null && !task.targetPlaylistName.isNullOrBlank()
+            var resolvedTargetPlaylistId = task.targetPlaylistId
             var downloadedCount = 0
             var duplicateCount = 0
             var lastSaved: SavedTrackResult? = null
@@ -203,6 +205,13 @@ object YtDlpDownloader {
                     continue
                 }
 
+                if (shouldResolveByName && resolvedTargetPlaylistId == null) {
+                    val targetName = task.targetPlaylistName!!.trim()
+                    resolvedTargetPlaylistId = PlaylistStorage.loadPlaylistsSync(context)
+                        .firstOrNull { it.name.equals(targetName, ignoreCase = true) }
+                        ?.id
+                }
+
                 val statusPrefix = if (isPlaylist) {
                     "${index + 1}/${entries.size} • ${entry.title}"
                 } else {
@@ -215,7 +224,7 @@ object YtDlpDownloader {
                     taskId = task.id,
                     itemUrl = entry.url,
                     fallbackTitle = entry.title,
-                    targetPlaylistId = task.targetPlaylistId,
+                    targetPlaylistId = resolvedTargetPlaylistId,
                     onProgress = { percent ->
                         if (!isCancelledFor(task.id)) {
                             onProgress(
@@ -234,6 +243,27 @@ object YtDlpDownloader {
 
                 itemResult.onSuccess { saved ->
                     if (normKey != null) existingUrlKeys.add(normKey)
+
+                    if (shouldResolveByName && resolvedTargetPlaylistId == null) {
+                        val targetName = task.targetPlaylistName!!.trim()
+                        val latestPlaylists = PlaylistStorage.loadPlaylistsSync(context)
+                        val match = latestPlaylists.firstOrNull {
+                            it.name.equals(targetName, ignoreCase = true)
+                        }
+                        val createdOrMatchedId = match?.id ?: PlaylistStorage.createPlaylistSync(
+                            context = context,
+                            existing = latestPlaylists,
+                            name = targetName,
+                            coverUri = null
+                        ).first.id
+                        resolvedTargetPlaylistId = createdOrMatchedId
+                        TrackStorage.assignTracksToPlaylistSync(
+                            context = context,
+                            trackIds = listOf(saved.file.nameWithoutExtension),
+                            playlistId = createdOrMatchedId
+                        )
+                    }
+
                     downloadedCount++
                     lastSaved = saved
                     if (!isPlaylist) {
@@ -267,7 +297,6 @@ object YtDlpDownloader {
                     failureLogs.add("- ${entry.title} (${entry.url}): [$code] ${err.message ?: err.javaClass.simpleName}")
                 }
             }
-
             if (failedItems.isNotEmpty()) {
                 val code = if (downloadedCount > 0) "ERR_PARTIAL" else (firstErrorCode ?: "ERR_UNKNOWN")
                 val status = if (downloadedCount > 0) {
