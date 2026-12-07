@@ -5,67 +5,89 @@
 <h1 align="center">LI (fvkLI) — Offline Android Music Player</h1>
 
 <p align="center">
-  <strong>Standalone, open-source Android music player and local YouTube / TikTok audio downloader.</strong><br/>
+  <strong>Standalone, open-source Android music player, YouTube / TikTok audio downloader, real-time DSP engine, and 9:16 video clip creator.</strong><br/>
   No external servers. No subscriptions. Original audio quality stored directly on your device.
 </p>
 
 <p align="center">
-  <a href="https://github.com/maxkunev/fvkLI/releases/latest">
-    <img src="https://img.shields.io/github/v/release/maxkunev/fvkLI?color=1DB954&style=for-the-badge" alt="Latest Release" />
+  <a href="https://github.com/maxkunev/fvkLI/releases">
+    <img src="https://img.shields.io/github/v/release/maxkunev/fvkLI?include_prereleases&color=1DB954&style=for-the-badge" alt="Latest Release" />
   </a>
-   <a href="LICENSE">
+  <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-GPLv3-blue?style=for-the-badge" alt="GPL-3.0 License" />
   </a>
-  <img src="https://img.shields.io/badge/Platform-Android-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android" />
+  <img src="https://img.shields.io/badge/Platform-Android%207.0+-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 7.0+" />
   <img src="https://img.shields.io/badge/Kotlin-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin" />
   <img src="https://img.shields.io/badge/Jetpack%20Compose-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose" />
   <img src="https://img.shields.io/badge/Media3-ExoPlayer-000000?style=for-the-badge" alt="Jetpack Media3" />
+  <img src="https://img.shields.io/badge/OpenGL%20ES-3.0-5586A4?style=for-the-badge&logo=opengl&logoColor=white" alt="OpenGL ES 3.0" />
 </p>
 
 ---
 
+## Demo & Video Export
+
+<p align="center">
+  <em>Left: configuring and rendering a 9:16 clip on-device &nbsp;•&nbsp; Right: final MP4 output exported by FVKLI (unmute for audio effects).</em>
+</p>
+
+| Creating a Video (Workflow) | On-Device Output (🔊 Audio) |
+| :---: | :---: |
+| [https://github.com/user-attachments/assets/PASTE_CREATING_VIDEO_LINK](https://github.com/user-attachments/assets/e84a8b04-6831-40d6-bed4-e440ab063fd1) | [https://github.com/user-attachments/assets/PASTE_RESULT_VIDEO_LINK](https://github.com/user-attachments/assets/70128d0c-71a0-49a2-83e2-d9272d7e6f7a) |
+
 ## Screenshots
 
 <p align="center">
-  <img src="docs/library.png" width="22%" alt="Library View" />
-  <img src="docs/player.png" width="22%" alt="Full-Screen Player" />
-  <img src="docs/share_menu.png" width="22%" alt="Context Menu & Sharing" />
-  <img src="docs/settings.png" width="22%" alt="Settings & Storage" />
+  <img src="docs/player.png" width="48%" alt="Full-Screen Player & Audio Effects" />
+  &nbsp;
+  <img src="docs/video_export.png" width="48%" alt="Player Menu & 9:16 Video Creator" />
+</p>
+
+<p align="center">
+  <img src="docs/library.png" width="24%" alt="Library View" />
+  &nbsp;
+  <img src="docs/settings.png" width="48%" alt="Settings & Storage" />
 </p>
 
 ## Why LI?
 
-Most music apps lock your library behind constant internet connections, paid subscriptions, or third-party cloud backends. **LI** runs 100% locally on your Android device using `yt-dlp` and `Media3`, keeping your music collection offline, private, and free of lossy re-encoding.
+Most music apps lock your library behind constant internet connections, paid subscriptions, or third-party cloud backends. **LI** runs 100% locally on your Android device using `yt-dlp`, `Media3`, and native `OpenGL ES 3.0` / `MediaCodec`, keeping your collection offline, private, and free of lossy re-encoding.
 
-- **Zero Telemetry & No Backend:** Everything happens directly on your phone. No accounts, no tracking, no external APIs.
+- **Zero Telemetry & No Backend:** Everything runs directly on your phone. No accounts, no tracking, no external APIs.
 - **Native Audio Streams:** Saves original audio formats (`.opus`, `.m4a`, `.mp3`, `.webm`) without unnecessary transcoding.
-- **System-Native Workflow:** Share links straight from TikTok or YouTube into LI, and export clean `Artist - Title` audio files back to any messenger.
+- **End-to-End Creator Workflow:** Grab tracks straight from TikTok or YouTube, tune them with real-time `Slowed / Sped Up`, `Reverb`, and `Bass`, and render ready-to-post 9:16 video clips natively on your device.
 
 ## Features
 
-- **Custom Playlists:** Create, rename, drag-and-drop reorder, disband, or delete playlists directly from the main shelf or expandable folder overlay, complete with custom covers and 4-track auto-collages.
-- **JSON Backup & Restore:** Selectively export playlists and track links (save to device or share) and restore them in the background with smart URL duplicate detection.
-- **Local Media Import:** Import audio files or automatically extract audio tracks from local videos on your device.
+### Native 9:16 Video Creator (TikTok / Reels Ready)
+- **Hardware-Accelerated Export (Zero FFmpeg):** Renders 1080×1920 @ 30fps MP4 clips (with automatic 720p fallback) and 192 kbps AAC audio using native Android `MediaCodec`, `MediaMuxer`, and offscreen OpenGL ES 3.0.
+- **Audio Effects Baked In:** Offline DSP pipeline preserves your active `Slowed / Sped Up`, `Reverb`, `Bass`, and `Smart Normalization` settings with smooth fade-in/fade-out and synced visual telemetry.
+- **Custom Backgrounds:** Choose between the audio-reactive **Liquid Mesh** shader, any **photo**, or a **looping muted video** from your device.
+- **Interactive Live Preview:** Embedded playback scrubber, `15s` / `30s` / `60s` presets plus a `Custom` dual-handle range slider, vertical drag positioning with center-snap haptics, and content scaling (`Size`).
+- **Polished Visuals & Branding:** Toggleable cover equalizer, track info, subtle individual effect tags, and particles; Apple Music-style edge-faded marquee for long titles; and a sharp vector **FVKLI** corner stamp that adapts its accent color to the track's cover art.
+- **Fast Sharing & Zero Cache Bloat:** CapCut-style export screen with cancel support, direct **Share to TikTok**, system Share Sheet, **Save to Gallery** (`Movies/FVKLI`), and automatic temp file cleanup.
+
+### Real-Time Audio DSP & Audio-Reactive Visuals
+- **Dual-Deck Playback Engine (`DualDeckPlayer`):** A/B deck architecture built on Jetpack Media3 (`ExoPlayer` + `MediaSessionService`) for seamless track transitions, lock-screen controls, and headset support.
+- **Live Audio Effects:** Per-track `Slowed / Sped Up` (pitch-linked or speed-only), `Reverb`, `Bass` boost, and **Smart Normalization** for consistent loudness across your library.
+- **OpenGL ES 3.0 Visuals:** Real-time **Liquid Mesh** shader driven by cover art colors, beat-reactive particle system, cover **Beat Glow**, and an embedded cover equalizer visualizer.
 
 ### Audio Extraction & Sharing
-- **One-Tap System Share Import:** Appears in Android's native **Share** sheet across YouTube, TikTok, SoundCloud, and browsers—automatically strips extra caption text and opens the download dialog ready to go.
-- **Direct URL Download:** Paste any supported media link via the floating `+` button powered by `youtubedl-android` (`yt-dlp`).
-- **Outgoing File Sharing:** Export single tracks via the long-press menu or batch-share multiple tracks in `Select` mode. Files are automatically formatted as `Artist - Title` via `FileProvider`.
+- **One-Tap System Share Import:** Appears in Android's native **Share** sheet across YouTube, TikTok, SoundCloud, and browsers—automatically cleans caption text and queues the download.
+- **Direct URL Download & Queue Manager:** Paste supported links via the floating `+` button powered by `youtubedl-android` (`yt-dlp`) and monitor or retry tasks in the **Downloads** screen.
+- **Local Media Import:** Import audio files or extract audio directly from local videos on your device.
+- **Outgoing File Sharing:** Share single tracks from the player or context menu, or batch-share in `Select` mode with clean `Artist - Title` filenames via `FileProvider`.
 
-### Playback & Gesture-Driven UI
-- **Persistent Background Playback:** Built on Jetpack Media3 (`ExoPlayer` + `MediaSessionService`) with lock-screen controls, media notifications, headset button support, and continuous loop playback.
-- **Full-Screen Player:** Expandable `PlayerScreen` featuring a swipeable cover carousel, interactive seek slider, quick metadata editing/deletion menu, and spring transitions.
-- **Collapsible MiniPlayer:** Always-accessible bottom bar with track info, transport controls, and a custom cover-aligned close tab.
-
-### Library & Storage Management
-- **Flexible Browsing:** Switch between **List** and **Grid** layouts, sort your library, and use multi-select mode for batch sharing or deletion.
-- **Smart Metadata Handling:** Automatically fetches cover art, splits raw video titles into `Artist` and `Title`, and lets you edit tags or replace artwork anytime.
-- **Built-in Settings & Cache Control:** Track total library disk usage, clear temporary share caches in one tap, inspect open-source licenses, and copy device diagnostics for bug reports.
+### Library, Playlists & Storage Management
+- **Custom Playlists:** Create, rename, drag-and-drop reorder, disband, or delete playlists from the main shelf or expandable overlay, with custom covers and 4-track auto-collages.
+- **Flexible Browsing & Instant Search:** Switch between **List** and **Grid** views, sort your collection, search across tracks and playlists, and swipe/multi-select for batch actions.
+- **Smart Metadata & JSON Backup:** Auto-fetches artwork and splits raw titles into `Artist` and `Title`; selectively export/restore playlists and links via JSON with URL duplicate detection.
+- **Settings & Cache Control:** Toggle visual effects and normalization, inspect library storage usage, clear temporary caches in one tap, and copy diagnostics for bug reports.
 
 ## Installation
 
-1. Open the [**Latest Release**](https://github.com/maxkunev/fvkLI/releases/latest) page.
-2. Download the latest **`LI-v0.3.0.apk`** from the **Assets** section.
+1. Open the [**Releases**](https://github.com/maxkunev/fvkLI/releases) page (for the newest features, grab **`v2.0.0-beta`**).
+2. Download the latest **`LI-v*.apk`** from the **Assets** section.
 3. Open the downloaded file on your Android device (**Android 7.0 / API 24+**) and allow installation from unknown sources if prompted.
 
 > **Tip:** You can track automatic updates directly from GitHub Releases using [**Obtainium**](https://github.com/ImranR98/Obtainium).
@@ -75,25 +97,30 @@ Most music apps lock your library behind constant internet connections, paid sub
 | Layer | Technology | Purpose |
 | :--- | :--- | :--- |
 | **Language** | Kotlin | Core application logic and coroutines |
-| **UI Framework** | Jetpack Compose (Material 3) | Declarative UI, custom shapes, and gesture animations |
-| **Audio Engine** | Jetpack Media3 (`ExoPlayer`) | Background `MediaSessionService` and audio focus handling |
-| **Media Extractor** | `youtubedl-android` (`yt-dlp`) | On-device stream extraction from YouTube, TikTok, etc. |
+| **UI Framework** | Jetpack Compose (Material 3) | Declarative UI, custom shapes, and gesture-driven animations |
+| **Audio Engine** | Jetpack Media3 (`DualDeckPlayer`) + Custom DSP | A/B deck playback, `MediaSessionService`, real-time & offline effects |
+| **Graphics & Visuals** | OpenGL ES 3.0 | Audio-reactive Liquid Mesh shader, beat-synced particles, offscreen rendering |
+| **Video Export** | Android `MediaCodec` + `MediaMuxer` | Native hardware-accelerated H.264 / AAC 9:16 MP4 encoding without FFmpeg |
+| **Media Extractor** | `youtubedl-android` (`yt-dlp`) | On-device stream extraction from YouTube, TikTok, SoundCloud, etc. |
 | **Image Loading** | Coil | Asynchronous cover art loading and memory caching |
 | **Storage & Sharing** | Local JSON + `FileProvider` | Lightweight metadata persistence and secure URI file sharing |
 
 ## Roadmap
 
 - [x] Offline YouTube & TikTok audio downloading without re-encoding
-- [x] Jetpack Media3 background playback service & loop queue
+- [x] Jetpack Media3 background playback service & `DualDeckPlayer` A/B transitions
 - [x] Automatic cover art, MiniPlayer & swipeable full-screen PlayerScreen
-- [x] Manual track metadata/cover editing, Grid/List views, sorting & batch selection
-- [x] Direct downloading via Android **Share** menu from YouTube / TikTok
+- [x] Manual track metadata/cover editing, search, Grid/List views, sorting & batch selection
+- [x] Direct downloading via Android **Share** menu & background download queue
 - [x] Outgoing single & batch audio file sharing (`Artist - Title`)
 - [x] Settings screen with storage stats, cache cleaner & legal notices
 - [x] Custom playlists with drag-and-drop reordering & cover customization
 - [x] Selective JSON library export/import with URL duplicate detection
+- [x] Playback speed control (`Slowed / Sped Up`), `Reverb`, `Bass` & Smart Normalization
+- [x] Native 9:16 video clip creator with custom backgrounds, OpenGL visuals & TikTok sharing
+- [ ] Customizable backgrounds for the main full-screen player
+- [ ] Shareable custom visual themes (`.fvktheme` format for backgrounds + particle presets)
 - [ ] Playback queue reordering
-- [ ] Playback speed control & audio equalizer
 - [ ] Local on-device AI for automatic metadata cleanup & lyrics/subtitles
 
 ## Building from Source
@@ -101,7 +128,6 @@ Most music apps lock your library behind constant internet connections, paid sub
 1. Clone the repository:
    ```bash
    git clone [https://github.com/maxkunev/fvkLI.git](https://github.com/maxkunev/fvkLI.git)
-   ```
 2. Open the project in **Android Studio** (Ladybug or newer recommended).
 3. Wait for Gradle to sync dependencies and download the native `youtubedl-android` libraries.
 4. Select the `app` run configuration and deploy to a physical Android device or emulator (`minSdk 24`).
