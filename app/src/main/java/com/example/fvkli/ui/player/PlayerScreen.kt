@@ -111,6 +111,19 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import com.example.fvkli.models.TrackAudioEffects
 import com.example.fvkli.ui.components.common.FloatingMenuToggleRow
+import androidx.compose.foundation.Canvas
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import com.example.fvkli.core.util.CoverColorExtractor
+import com.example.fvkli.core.util.CoverGlowPalette
+import com.example.fvkli.player.AudioVisualFrame
+import com.example.fvkli.player.FvkAudioEngine
+import kotlin.math.exp
+import androidx.compose.material.icons.automirrored.rounded.Shortcut
+import androidx.compose.material.icons.rounded.MovieCreation
 
 private val SPEED_PRESETS = listOf(0.75f, 1.25f, 1.5f, 2.0f)
 private const val SLOWED_DEFAULT_SPEED = 0.85f
@@ -134,7 +147,11 @@ fun PlayerScreen(
     onToggleShuffle: () -> Unit,
     onToggleRepeatOne: () -> Unit,
     onEdit: (Track) -> Unit = {},
+    onShare: (Track) -> Unit = {},
+    onCreateVideo: (Track) -> Unit = {},
     smartNormalizationEnabled: Boolean = false,
+    beatGlowEnabled: Boolean = true,
+    coverVisualizerEnabled: Boolean = true,
     onToggleSmartNormalization: () -> Unit = {},
     onAddOrMoveToPlaylist: (Track) -> Unit = {},
     onRemoveFromPlaylist: (Track) -> Unit = {},
@@ -198,6 +215,92 @@ fun PlayerScreen(
 
     val swipeOffset = remember { Animatable(0f) }
     val swipeThresholdPx = with(density) { 96.dp.toPx() }
+    val glowPalette = rememberCoverPalette(activeTrack, beatGlowEnabled)
+    val prevGlowPalette = if (previousTrack != null) {
+        rememberCoverPalette(previousTrack, beatGlowEnabled)
+    } else {
+        null
+    }
+    val nextGlowPalette = if (nextTrack != null) {
+        rememberCoverPalette(nextTrack, beatGlowEnabled)
+    } else {
+        null
+    }
+
+
+
+    val latestVisualFrame = remember { arrayOf(AudioVisualFrame.EMPTY) }
+    val smoothBars = remember { FloatArray(AudioVisualFrame.BAR_COUNT) }
+    var smoothBeat by remember { mutableFloatStateOf(0f) }
+    var smokeTime by remember { mutableFloatStateOf(0f) }
+    var smokeFlow by remember { mutableFloatStateOf(0f) }
+    var visualFade by remember { mutableFloatStateOf(0f) }
+    var visualDrawTick by remember { mutableIntStateOf(0) }
+
+    val visualsActive = visible && (beatGlowEnabled || coverVisualizerEnabled)
+
+    LaunchedEffect(visualsActive, isPlaying) {
+        if (visualsActive && isPlaying) {
+            FvkAudioEngine.visualFrame.collect { frame ->
+                latestVisualFrame[0] = frame
+            }
+        } else {
+            latestVisualFrame[0] = AudioVisualFrame.EMPTY
+        }
+    }
+
+    LaunchedEffect(visualsActive, isPlaying) {
+        if (!visualsActive) {
+            smoothBeat = 0f
+            visualFade = 0f
+            smoothBars.fill(0f)
+            visualDrawTick++
+            return@LaunchedEffect
+        }
+
+        var lastNanos = 0L
+        while (true) {
+            withFrameNanos { frameNanos ->
+                val dt = if (lastNanos == 0L) 0.016f
+                else ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                lastNanos = frameNanos
+
+                val frame = if (isPlaying) latestVisualFrame[0] else AudioVisualFrame.EMPTY
+                val targetFade = if (isPlaying) 1f else 0f
+                val fadeCoeff = 1f - exp(-dt / if (isPlaying) 0.14f else 0.24f)
+                visualFade += (targetFade - visualFade) * fadeCoeff
+
+                val targetBeat = frame.beatEnergy
+                val beatTau = if (targetBeat > smoothBeat) 0.032f else 0.21f
+                smoothBeat += (targetBeat - smoothBeat) * (1f - exp(-dt / beatTau))
+
+
+                val srcBars = frame.bars
+                val attackCoeff = 1f - exp(-dt / 0.028f)
+                val releaseCoeff = 1f - exp(-dt / 0.155f)
+                var maxBar = 0f
+                for (i in smoothBars.indices) {
+                    val target = if (i < srcBars.size) srcBars[i] else 0f
+                    val cur = smoothBars[i]
+                    val coeff = if (target > cur) attackCoeff else releaseCoeff
+                    val next = cur + (target - cur) * coeff
+                    smoothBars[i] = next
+                    if (next > maxBar) maxBar = next
+                }
+
+                visualDrawTick++
+
+                if (!isPlaying && visualFade < 0.003f && smoothBeat < 0.003f && maxBar < 0.003f) {
+                    visualFade = 0f
+                    smoothBeat = 0f
+                    smoothBars.fill(0f)
+                    visualDrawTick++
+                    lastNanos = -1L
+                }
+            }
+            if (lastNanos == -1L) break
+        }
+    }
 
     val bgEntryAlpha = remember { Animatable(0f) }
     LaunchedEffect(visible) {
@@ -261,6 +364,12 @@ fun PlayerScreen(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         var sheetBottomY by remember { mutableFloatStateOf(0f) }
+
+        var sheetOriginInWindow by remember { mutableStateOf(Offset.Zero) }
+        var coverCenterInWindow by remember { mutableStateOf(Offset.Zero) }
+        var coverHalfSizePx by remember { mutableFloatStateOf(0f) }
+        var coverStepPx by remember { mutableFloatStateOf(0f) }
+
         var modesRowTopY by remember { mutableFloatStateOf(0f) }
         val maxTravelPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
         val compactHeight = maxHeight < 640.dp
@@ -286,7 +395,11 @@ fun PlayerScreen(
                     }
                 }
                 .background(FvkColors.Background)
-                .onGloballyPositioned { sheetBottomY = it.boundsInWindow().bottom }
+                .onGloballyPositioned { coords ->
+                    val bounds = coords.boundsInWindow()
+                    sheetOriginInWindow = Offset(bounds.left, bounds.top)
+                    sheetBottomY = bounds.bottom
+                }
                 .pointerInput(Unit) {}
                 .pointerInput(maxTravelPx, verticalCoverSwipe) {
                     if (verticalCoverSwipe) return@pointerInput
@@ -373,7 +486,38 @@ fun PlayerScreen(
                         )
                     )
             )
-
+            if (beatGlowEnabled) {
+                PlayerSmokeLayer(
+                    trackId = activeTrack.id,
+                    palette = glowPalette,
+                    prevPalette = prevGlowPalette,
+                    nextPalette = nextGlowPalette,
+                    isPlaying = isPlaying,
+                    playbackSpeed = audioEffects.speed,
+                    verticalSwipe = verticalCoverSwipe,
+                    coverCenterProvider = {
+                        if (coverCenterInWindow != Offset.Zero) {
+                            val base = coverCenterInWindow - sheetOriginInWindow
+                            val drift = activeSwipeOffset * 0.25f
+                            if (verticalCoverSwipe) {
+                                Offset(base.x, base.y + drift)
+                            } else {
+                                Offset(base.x + drift, base.y)
+                            }
+                        } else {
+                            Offset.Zero
+                        }
+                    },
+                    coverHalfSizeProvider = { coverHalfSizePx },
+                    beatProvider = { smoothBeat },
+                    swipeProgressProvider = {
+                        val step = if (coverStepPx > 1f) coverStepPx else swipeThresholdPx * 3.5f
+                        (activeSwipeOffset / step).coerceIn(-1f, 1f)
+                    },
+                    visibilityProvider = { p },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -434,12 +578,26 @@ fun PlayerScreen(
 
                 Spacer(modifier = Modifier.weight(0.5f))
 
-                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onGloballyPositioned { coords ->
+                            val bounds = coords.boundsInWindow()
+                            coverCenterInWindow = Offset(
+                                x = (bounds.left + bounds.right) * 0.5f,
+                                y = (bounds.top + bounds.bottom) * 0.5f
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
                     val sideCoverAlpha = if (p >= 0.995f && activeSwipeOffset != 0f) 1f else 0f
                     val cardSize = minOf((maxWidth - 56.dp).coerceAtLeast(120.dp), maxCoverByHeight)
+                    coverHalfSizePx = with(density) { (cardSize * 0.5f).toPx() }
                     val gap = 34.dp
                     val stepPx = with(density) { (cardSize + gap).toPx() }
+                    coverStepPx = stepPx
                     val dragFraction = (abs(activeSwipeOffset) / stepPx).coerceIn(0f, 1f)
+                    val swipeCalmFactor = (1f - dragFraction * 1.45f).coerceIn(0f, 1f) * p
 
                     val activeCardAlpha = if (verticalCoverSwipe) {
                         (1f - dragFraction * 0.55f).coerceIn(0.35f, 1f)
@@ -550,6 +708,10 @@ fun PlayerScreen(
 
                         CoverCard(
                             track = activeTrack,
+                            showVisualizer = coverVisualizerEnabled,
+                            visualizerBars = smoothBars,
+                            visualizerAlphaProvider = { visualFade * swipeCalmFactor },
+                            visualizerTickProvider = { visualDrawTick },
                             modifier = Modifier
                                 .graphicsLayer { alpha = activeCardAlpha }
                                 .size(cardSize)
@@ -803,6 +965,16 @@ fun PlayerScreen(
                                 showMoreMenu = false
                                 onRemoveFromPlaylist(activeTrack)
                             }
+                        }
+                        FloatingMenuDivider()
+                        FloatingMenuRow("Create video", Icons.Rounded.MovieCreation) {
+                            showMoreMenu = false
+                            onCreateVideo(activeTrack)
+                        }
+                        FloatingMenuDivider()
+                        FloatingMenuRow("Share", Icons.AutoMirrored.Rounded.Shortcut) {
+                            showMoreMenu = false
+                            onShare(activeTrack)
                         }
                         FloatingMenuDivider()
                         FloatingMenuToggleRow(
@@ -1300,9 +1472,15 @@ private fun formatPlaybackSpeed(speed: Float): String {
     }
 }
 
+
+
 @Composable
 private fun CoverCard(
     track: Track,
+    showVisualizer: Boolean = false,
+    visualizerBars: FloatArray? = null,
+    visualizerAlphaProvider: () -> Float = { 0f },
+    visualizerTickProvider: () -> Int = { 0 },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1337,5 +1515,81 @@ private fun CoverCard(
                 modifier = Modifier.size(96.dp)
             )
         }
+
+        if (showVisualizer && visualizerBars != null) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                visualizerTickProvider()
+                val alpha = visualizerAlphaProvider().coerceIn(0f, 1f)
+                if (alpha <= 0.005f || visualizerBars.isEmpty()) return@Canvas
+
+                val barCount = visualizerBars.size
+                val horizontalMargin = size.width * 0.165f
+                val waveWidth = (size.width - horizontalMargin * 2f).coerceAtLeast(1f)
+                val step = waveWidth / (barCount - 1).coerceAtLeast(1)
+                val barWidth = (step * 0.42f).coerceIn(1.2.dp.toPx(), 1.95.dp.toPx())
+                val shadowWidth = barWidth + 1.8.dp.toPx()
+
+                val centerY = size.height * 0.75f
+                val maxHalfHeight = size.height * 0.095f
+                val minHalfHeight = barWidth * 0.55f
+
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0.0f to Color.Black.copy(alpha = 0.22f * alpha),
+                        0.65f to Color.Black.copy(alpha = 0.08f * alpha),
+                        1.0f to Color.Transparent,
+                        center = Offset(size.width * 0.5f, centerY),
+                        radius = size.width * 0.38f
+                    ),
+                    radius = size.width * 0.38f,
+                    center = Offset(size.width * 0.5f, centerY)
+                )
+
+                for (i in 0 until barCount) {
+                    val v = visualizerBars[i].coerceIn(0f, 1f)
+                    val halfH = minHalfHeight + (maxHalfHeight - minHalfHeight) * v
+                    val x = horizontalMargin + i * step
+                    val top = Offset(x, centerY - halfH)
+                    val bottom = Offset(x, centerY + halfH)
+
+                    drawLine(
+                        color = Color.Black.copy(alpha = 0.28f * alpha),
+                        start = top,
+                        end = bottom,
+                        strokeWidth = shadowWidth,
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        color = Color.White.copy(alpha = (0.74f + 0.24f * v) * alpha),
+                        start = top,
+                        end = bottom,
+                        strokeWidth = barWidth,
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+        }
     }
+}
+@Composable
+private fun rememberCoverPalette(
+    track: Track,
+    enabled: Boolean
+): CoverGlowPalette {
+    val coverFile = track.coverFile
+    val cached = remember(coverFile, enabled) {
+        if (enabled) CoverColorExtractor.getCached(coverFile) else CoverGlowPalette.NeutralWhite
+    }
+    val extracted by produceState(
+        initialValue = cached ?: CoverGlowPalette.NeutralWhite,
+        key1 = coverFile,
+        key2 = enabled
+    ) {
+        value = if (enabled) {
+            CoverColorExtractor.extract(coverFile)
+        } else {
+            CoverGlowPalette.NeutralWhite
+        }
+    }
+    return cached ?: extracted
 }

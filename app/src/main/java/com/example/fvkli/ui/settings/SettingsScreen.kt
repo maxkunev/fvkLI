@@ -87,7 +87,10 @@ import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material.icons.rounded.GraphicEq
-
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.Waves
+import com.example.fvkli.models.TrackTransitionMode
 
 
 @Composable
@@ -269,6 +272,34 @@ fun SettingsScreen(
                         checked = uiState.smartNormalization,
                         onCheckedChange = viewModel::setSmartNormalization
                     )
+                    HorizontalDivider(color = FvkColors.Divider)
+                    SettingsRow(
+                        icon = Icons.Rounded.Waves,
+                        title = "Track transitions",
+                        subtitle = uiState.trackTransitionMode.label,
+                        onClick = viewModel::openTransitionDialog
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                SettingsSectionTitle("Player")
+                SettingsCard {
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.AutoAwesome,
+                        title = "Ambient beat glow",
+                        subtitle = "Soft color glow behind cover art pulsing to the beat",
+                        checked = uiState.beatGlowEnabled,
+                        onCheckedChange = viewModel::setBeatGlowEnabled
+                    )
+                    HorizontalDivider(color = FvkColors.Divider)
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.Equalizer,
+                        title = "Cover visualizer",
+                        subtitle = "Minimalist audio wave on the cover",
+                        checked = uiState.coverVisualizerEnabled,
+                        onCheckedChange = viewModel::setCoverVisualizerEnabled
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(20.dp))
@@ -399,6 +430,13 @@ fun SettingsScreen(
             selected = uiState.trackSwipeAction,
             onDismiss = viewModel::dismissSwipeActionDialog,
             onSelect = viewModel::selectTrackSwipeAction
+        )
+    }
+    if (uiState.showTransitionDialog) {
+        TrackTransitionDialog(
+            selected = uiState.trackTransitionMode,
+            onDismiss = viewModel::dismissTransitionDialog,
+            onSelect = viewModel::selectTrackTransitionMode
         )
     }
 
@@ -620,6 +658,83 @@ private fun TrackSwipeActionDialog(
                             )
                             Text(
                                 text = action.description,
+                                color = FvkColors.TextMuted,
+                                fontSize = 12.sp
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(if (isSelected) FvkColors.Accent else Color.Transparent)
+                                .border(
+                                    width = 1.5.dp,
+                                    color = if (isSelected) FvkColors.Accent else Color.White.copy(alpha = 0.45f),
+                                    shape = CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = Color.Black,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackTransitionDialog(
+    selected: TrackTransitionMode,
+    onDismiss: () -> Unit,
+    onSelect: (TrackTransitionMode) -> Unit
+) {
+    DarkDialog(
+        onDismissRequest = onDismiss,
+        title = "Track transitions",
+        confirmText = "Close",
+        confirmColor = FvkColors.TextSecondary,
+        dismissText = null,
+        cornerRadius = 20.dp,
+        onConfirm = onDismiss
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            TrackTransitionMode.entries.forEach { mode ->
+                val isSelected = mode == selected
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isSelected) FvkColors.SurfaceSelected else FvkColors.SurfaceElevated,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onSelect(mode) }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = mode.label,
+                                color = if (isSelected) FvkColors.Accent else FvkColors.TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = mode.description,
                                 color = FvkColors.TextMuted,
                                 fontSize = 12.sp
                             )

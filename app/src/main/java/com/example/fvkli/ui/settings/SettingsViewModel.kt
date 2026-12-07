@@ -29,6 +29,7 @@ import com.example.fvkli.data.UserPreferences
 import com.example.fvkli.models.TrackSwipeAction
 import com.example.fvkli.data.ImportStructureMode
 import kotlinx.coroutines.flow.filterNotNull
+import com.example.fvkli.models.TrackTransitionMode
 
 enum class LegalDoc(val title: String, val body: String) {
     PRIVACY(
@@ -67,7 +68,11 @@ data class SettingsUiState(
     val showSwipeActionDialog: Boolean = false,
     val verticalCoverSwipe: Boolean = false,
     val isRightHandedLayout: Boolean = true,
-    val smartNormalization: Boolean = false
+    val smartNormalization: Boolean = false,
+    val beatGlowEnabled: Boolean = true,
+    val coverVisualizerEnabled: Boolean = true,
+    val trackTransitionMode: TrackTransitionMode = TrackTransitionMode.OFF,
+    val showTransitionDialog: Boolean = false,
 )
 
 sealed interface SettingsEvent {
@@ -88,7 +93,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             trackSwipeAction = userPrefs.trackSwipeAction,
             verticalCoverSwipe = userPrefs.verticalCoverSwipe,
             isRightHandedLayout = userPrefs.isRightHandedLayout,
-            smartNormalization = userPrefs.smartNormalization
+            smartNormalization = userPrefs.smartNormalization,
+            beatGlowEnabled = userPrefs.beatGlowEnabled,
+            coverVisualizerEnabled = userPrefs.coverVisualizerEnabled,
+            trackTransitionMode = userPrefs.trackTransitionMode,
         )
     )
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
@@ -112,6 +120,32 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         userPrefs.smartNormalization = enabled
         _uiState.update { it.copy(smartNormalization = enabled) }
     }
+    fun openTransitionDialog() {
+        _uiState.update { it.copy(showTransitionDialog = true) }
+    }
+
+    fun dismissTransitionDialog() {
+        _uiState.update { it.copy(showTransitionDialog = false) }
+    }
+
+    fun selectTrackTransitionMode(mode: TrackTransitionMode) {
+        userPrefs.trackTransitionMode = mode
+        _uiState.update {
+            it.copy(
+                trackTransitionMode = mode,
+                showTransitionDialog = false
+            )
+        }
+    }
+    fun setBeatGlowEnabled(enabled: Boolean) {
+        userPrefs.beatGlowEnabled = enabled
+        _uiState.update { it.copy(beatGlowEnabled = enabled) }
+    }
+
+    fun setCoverVisualizerEnabled(enabled: Boolean) {
+        userPrefs.coverVisualizerEnabled = enabled
+        _uiState.update { it.copy(coverVisualizerEnabled = enabled) }
+    }
     fun onScreenVisibilityChanged(visible: Boolean) {
         if (visible) {
             refreshCacheSize()
@@ -121,7 +155,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     activeLegalDoc = null,
                     exportPreview = null,
                     importPreview = null,
-                    showSwipeActionDialog = false
+                    showSwipeActionDialog = false,
+                    showTransitionDialog = false,
                 )
             }
         }

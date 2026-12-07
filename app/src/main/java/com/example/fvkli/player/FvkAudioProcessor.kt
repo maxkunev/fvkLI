@@ -33,10 +33,22 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.floor
+import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tanh
+
+class AudioVisualFrame(
+    val beatEnergy: Float = 0f,
+    val bars: FloatArray = EMPTY_BARS
+) {
+    companion object {
+        const val BAR_COUNT = 39
+        val EMPTY_BARS = FloatArray(BAR_COUNT)
+        val EMPTY = AudioVisualFrame(0f, EMPTY_BARS)
+    }
+}
 
 @OptIn(UnstableApi::class)
 object FvkAudioEngine {
@@ -70,8 +82,8 @@ object FvkAudioEngine {
         SupervisorJob() + Executors.newSingleThreadExecutor().asCoroutineDispatcher()
     )
 
-    private val _beatEnergy = MutableStateFlow(0f)
-    val beatEnergy: StateFlow<Float> = _beatEnergy.asStateFlow()
+    private val _visualFrame = MutableStateFlow(AudioVisualFrame.EMPTY)
+    val visualFrame: StateFlow<AudioVisualFrame> = _visualFrame.asStateFlow()
 
     @UnstableApi
     internal fun attachProcessor(processor: FvkAudioProcessor) {
@@ -88,7 +100,7 @@ object FvkAudioEngine {
         if (activeProcessor === processor) {
             activeProcessor = null
         }
-        _beatEnergy.value = 0f
+        _visualFrame.value = AudioVisualFrame.EMPTY
     }
 
     fun syncTrackEffects(tracks: List<Track>) {
@@ -130,6 +142,9 @@ object FvkAudioEngine {
         return (baseGainDb + NORMALIZATION_BOOST_DB).coerceIn(-10f, 11f)
     }
 
+    fun getEffectiveGainDb(trackId: String): Float {
+        return if (smartNormalizationEnabled) resolveEffectiveGainDb(trackId) else 0f
+    }
     @UnstableApi
     fun setSmartNormalizationEnabled(context: Context?, enabled: Boolean) {
         smartNormalizationEnabled = enabled
@@ -156,7 +171,7 @@ object FvkAudioEngine {
         currentTrackId = trackId
         if (trackId == null) {
             pushDsp(reverb = false, bass = false, gainDb = 0f)
-            _beatEnergy.value = 0f
+            _visualFrame.value = AudioVisualFrame.EMPTY
             return
         }
 
@@ -189,7 +204,7 @@ object FvkAudioEngine {
     fun resetDsp() {
         currentTrackId = null
         pushDsp(reverb = false, bass = false, gainDb = 0f)
-        _beatEnergy.value = 0f
+        _visualFrame.value = AudioVisualFrame.EMPTY
     }
 
     @UnstableApi
@@ -226,10 +241,10 @@ object FvkAudioEngine {
         }
     }
 
-    internal fun hasBeatObservers(): Boolean = _beatEnergy.subscriptionCount.value > 0
+    internal fun hasVisualObservers(): Boolean = _visualFrame.subscriptionCount.value > 0
 
-    internal fun publishBeatEnergy(value: Float) {
-        _beatEnergy.value = value.coerceIn(0f, 1f)
+    internal fun publishVisualFrame(frame: AudioVisualFrame) {
+        _visualFrame.value = frame
     }
 }
 
@@ -616,7 +631,17 @@ private class FvkVarispeedProcessor : AudioProcessor {
 }
 
 @UnstableApi
-class FvkAudioProcessor : BaseAudioProcessor() {
+class FvkAudioProcessor(
+    initialVisualsEnabled: Boolean = true,
+    private val onVisualFrame: ((Long, AudioVisualFrame) -> Unit)? = null
+) : BaseAudioProcessor() {
+
+    @Volatile
+    private var visualsEnabled: Boolean = initialVisualsEnabled
+
+    fun setVisualsEnabled(enabled: Boolean) {
+        visualsEnabled = enabled
+    }
 
     @Volatile private var targetReverbEnabled = false
     @Volatile private var targetBassEnabled = false
@@ -635,7 +660,15 @@ class FvkAudioProcessor : BaseAudioProcessor() {
 
     private var bassBoost = StereoBassBoost(44100)
     private var stereoReverb = StereoDattorroReverb(44100)
-    private var beatAnalyzer = BeatEnergyAnalyzer(44100)
+
+    private var visualAnalyzer = AudioVisualAnalyzer(
+        sampleRate = 44100,
+        delayFrames = if (onVisualFrame != null) 1 else 5,
+        onFrame = onVisualFrame
+    )
+
+
+
 
     fun setDspParameters(reverb: Boolean, bass: Boolean, gainDb: Float) {
         targetReverbEnabled = reverb
@@ -659,13 +692,19 @@ class FvkAudioProcessor : BaseAudioProcessor() {
 
         bassBoost = StereoBassBoost(sampleRate)
         stereoReverb = StereoDattorroReverb(sampleRate)
-        beatAnalyzer = BeatEnergyAnalyzer(sampleRate)
+        visualAnalyzer = AudioVisualAnalyzer(sampleRate)
 
         currentReverbMix = if (targetReverbEnabled) 1f else 0f
         currentBassMix = if (targetBassEnabled) 1f else 0f
         currentGainLinear = targetGainLinear
         reverbBuffersDirty = false
         bassFiltersDirty = false
+
+        visualAnalyzer = AudioVisualAnalyzer(
+            sampleRate = sampleRate,
+            delayFrames = if (onVisualFrame != null) 1 else 5,
+            onFrame = onVisualFrame
+        )
 
         return inputAudioFormat
     }
@@ -684,16 +723,15 @@ class FvkAudioProcessor : BaseAudioProcessor() {
         val targetRev = if (reverbOn) 1f else 0f
         val targetBass = if (bassOn) 1f else 0f
         val targetGain = targetGainLinear
-        val observeBeat = FvkAudioEngine.hasBeatObservers()
+        val observeVisuals = visualsEnabled && (onVisualFrame != null || FvkAudioEngine.hasVisualObservers())
 
-        val canPureBypass = !reverbOn && !bassOn &&
+        val isDspIdle = !reverbOn && !bassOn &&
                 currentReverbMix < 0.0005f &&
                 currentBassMix < 0.0005f &&
                 abs(targetGain - 1f) < 0.001f &&
-                abs(currentGainLinear - 1f) < 0.001f &&
-                !observeBeat
+                abs(currentGainLinear - 1f) < 0.001f
 
-        if (canPureBypass) {
+        if (isDspIdle) {
             if (reverbBuffersDirty) {
                 stereoReverb.clear()
                 reverbBuffersDirty = false
@@ -702,6 +740,22 @@ class FvkAudioProcessor : BaseAudioProcessor() {
                 bassBoost.clear()
                 bassFiltersDirty = false
             }
+
+            if (observeVisuals) {
+                val peek = inputBuffer.duplicate().order(inputBuffer.order())
+                if (channels == 2) {
+                    for (i in 0 until frameCount) {
+                        val l = peek.short * INV_SHORT_MAX
+                        val r = peek.short * INV_SHORT_MAX
+                        visualAnalyzer.processSample((l + r) * 0.5f)
+                    }
+                } else {
+                    for (i in 0 until frameCount) {
+                        visualAnalyzer.processSample(peek.short * INV_SHORT_MAX)
+                    }
+                }
+            }
+
             outputBuffer.put(inputBuffer)
             outputBuffer.flip()
             return
@@ -745,8 +799,8 @@ class FvkAudioProcessor : BaseAudioProcessor() {
                 left = softClip(left * currentGainLinear)
                 right = softClip(right * currentGainLinear)
 
-                if (observeBeat) {
-                    beatAnalyzer.processSample((left + right) * 0.5f)
+                if (observeVisuals) {
+                    visualAnalyzer.processSample((left + right) * 0.5f)
                 }
 
                 outputBuffer.putShort(floatToShort(left))
@@ -783,8 +837,8 @@ class FvkAudioProcessor : BaseAudioProcessor() {
 
                 mono = softClip(mono * currentGainLinear)
 
-                if (observeBeat) {
-                    beatAnalyzer.processSample(mono)
+                if (observeVisuals) {
+                    visualAnalyzer.processSample(mono)
                 }
 
                 outputBuffer.putShort(floatToShort(mono))
@@ -802,7 +856,9 @@ class FvkAudioProcessor : BaseAudioProcessor() {
     override fun onFlush() {
         bassBoost.clear()
         stereoReverb.clear()
-        beatAnalyzer.reset()
+        if (visualsEnabled) {
+            visualAnalyzer.reset()
+        }
         reverbBuffersDirty = false
         bassFiltersDirty = false
         currentReverbMix = if (targetReverbEnabled) 1f else 0f
@@ -1272,38 +1328,233 @@ private class StereoDattorroReverb(sampleRate: Int) {
     }
 }
 
-private class BeatEnergyAnalyzer(sampleRate: Int) {
-    private val lpAlpha = (1.0 - exp(-2.0 * PI * 130.0 / sampleRate)).toFloat()
-    private val windowSamples = (sampleRate / 30).coerceAtLeast(256)
+private class AudioVisualAnalyzer(
+    sampleRate: Int,
+    private val delayFrames: Int = DELAY_FRAMES,
+    private val onFrame: ((Long, AudioVisualFrame) -> Unit)? = null
+) {
+
+    private val hopSamples = (sampleRate / 38).coerceIn(512, 2048)
+    private val lpAlpha = (1.0 - exp(-2.0 * PI * 125.0 / sampleRate)).toFloat()
+
+    private val pcmRing = FloatArray(FFT_SIZE)
+    private var ringWriteIdx = 0
+    private var hopCounter = 0
 
     private var lpState = 0f
-    private var energySum = 0.0
-    private var sampleCounter = 0
-    private var peakEnvelope = 0.08f
-    private var smoothOutput = 0f
+    private var lowEnergySum = 0.0
+    private var avgLowRms = 0.08f
+    private var peakLowRms = 0.14f
+    private var specCeiling = 0.42f
+
+    private val fftReal = FloatArray(FFT_SIZE)
+    private val fftImag = FloatArray(FFT_SIZE)
+    private val bandStartBin = IntArray(BAR_COUNT)
+    private val bandEndBin = IntArray(BAR_COUNT)
+    private val bandToBarIndex = IntArray(BAR_COUNT)
+    private val barSilhouette = FloatArray(BAR_COUNT)
+
+    private val safeDelayFrames = delayFrames.coerceAtLeast(1)
+    private val delayBeats = FloatArray(safeDelayFrames)
+    private val delayBars = Array(safeDelayFrames) { FloatArray(BAR_COUNT) }
+    private var delayWriteIdx = 0
+    private var totalSamplesProcessed = 0L
+
+    init {
+        val center = BAR_COUNT / 2
+        val maxBin = (FFT_SIZE / 2) - 1
+        val minFreq = 46.0
+        val maxFreq = minOf(10500.0, sampleRate * 0.44)
+        val freqRatio = maxFreq / minFreq
+
+        for (b in 0 until BAR_COUNT) {
+            val f0 = minFreq * freqRatio.pow(b.toDouble() / BAR_COUNT)
+            val f1 = minFreq * freqRatio.pow((b + 1).toDouble() / BAR_COUNT)
+            val start = (f0 * FFT_SIZE / sampleRate).toInt().coerceIn(1, maxBin)
+            val end = (f1 * FFT_SIZE / sampleRate).toInt().coerceIn(start, maxBin)
+            bandStartBin[b] = start
+            bandEndBin[b] = end
+
+            // Низкие частоты — в центр, средние и высокие чередуются влево и вправо (естественная асимметрия)
+            val barIdx = if (b == 0) {
+                center
+            } else {
+                val step = (b + 1) / 2
+                if (b % 2 == 1) (center + step).coerceAtMost(BAR_COUNT - 1)
+                else (center - step).coerceAtLeast(0)
+            }
+            bandToBarIndex[b] = barIdx
+        }
+
+        for (i in 0 until BAR_COUNT) {
+            val dist = abs(i - center) / center.toFloat()
+            barSilhouette[i] = (1f - 0.58f * dist.pow(1.45f)).coerceIn(0.32f, 1f)
+        }
+    }
 
     fun processSample(mono: Float) {
-        lpState = sanitizeSignal(lpState + lpAlpha * (mono - lpState))
-        energySum += (lpState * lpState).toDouble()
-        sampleCounter++
+        totalSamplesProcessed++
+        pcmRing[ringWriteIdx] = mono
+        ringWriteIdx = (ringWriteIdx + 1) and FFT_MASK
 
-        if (sampleCounter >= windowSamples) {
-            val rms = sqrt(energySum / sampleCounter).toFloat()
-            peakEnvelope = maxOf(rms, peakEnvelope * 0.96f, 0.04f)
-            val normalized = (rms / peakEnvelope).coerceIn(0f, 1f)
-            smoothOutput = smoothOutput * 0.35f + normalized * 0.65f
-            FvkAudioEngine.publishBeatEnergy(smoothOutput)
-            energySum = 0.0
-            sampleCounter = 0
+        lpState = sanitizeSignal(lpState + lpAlpha * (mono - lpState))
+        lowEnergySum += (lpState * lpState).toDouble()
+        hopCounter++
+
+        if (hopCounter >= hopSamples) {
+            analyzeFrame()
+            lowEnergySum = 0.0
+            hopCounter = 0
+        }
+    }
+
+    private fun analyzeFrame() {
+        val lowRms = sqrt(lowEnergySum / hopCounter.coerceAtLeast(1)).toFloat()
+        avgLowRms = avgLowRms * 0.93f + lowRms * 0.07f
+        peakLowRms = maxOf(lowRms, peakLowRms * 0.975f, 0.04f)
+
+        val transient = ((lowRms - avgLowRms * 0.84f) / (avgLowRms + 0.025f)).coerceIn(0f, 1.35f)
+        val level = (lowRms / peakLowRms).coerceIn(0f, 1f)
+        val beatEnergy = (transient * 0.62f + level * 0.38f).coerceIn(0f, 1f).pow(1.22f)
+
+        var rIdx = ringWriteIdx
+        for (i in 0 until FFT_SIZE) {
+            fftReal[i] = pcmRing[rIdx] * HANN_WINDOW[i]
+            fftImag[i] = 0f
+            rIdx = (rIdx + 1) and FFT_MASK
+        }
+        fft(fftReal, fftImag)
+
+        val targetBars = delayBars[delayWriteIdx]
+        val invNorm = 1f / (FFT_SIZE * 0.25f)
+        var frameMax = 0f
+
+        for (b in 0 until BAR_COUNT) {
+            val start = bandStartBin[b]
+            val end = bandEndBin[b]
+            var peakMag = 0f
+            var sumMag = 0f
+            for (k in start..end) {
+                val re = fftReal[k]
+                val im = fftImag[k]
+                val m = sqrt(re * re + im * im) * invNorm
+                if (m > peakMag) peakMag = m
+                sumMag += m
+            }
+            val avgMag = sumMag / (end - start + 1)
+            val tilt = 1f + 0.45f * (b.toFloat() / BAR_COUNT)
+            val blended = (peakMag * 0.65f + avgMag * 0.35f) * tilt
+            val compressed = ln(1f + blended * 12f)
+            if (compressed > frameMax) frameMax = compressed
+
+            val barIdx = bandToBarIndex[b]
+            targetBars[barIdx] = compressed
+        }
+
+        specCeiling = maxOf(frameMax, specCeiling * 0.985f, 0.30f)
+        val invCeil = 1f / specCeiling
+        val center = BAR_COUNT / 2
+
+        for (i in 0 until BAR_COUNT) {
+            var v = (targetBars[i] * invCeil).coerceIn(0f, 1f)
+            val dist = abs(i - center)
+            if (dist <= 2) {
+                val kickBoost = beatEnergy * (1f - dist * 0.28f) * 0.32f
+                v = (v + kickBoost).coerceIn(0f, 1f)
+            }
+            targetBars[i] = (v.pow(1.18f) * barSilhouette[i]).coerceIn(0f, 1f)
+        }
+
+        delayBeats[delayWriteIdx] = beatEnergy
+
+        val publishIdx = (delayWriteIdx + 1) % safeDelayFrames
+        delayWriteIdx = publishIdx
+
+        val frame = AudioVisualFrame(
+            beatEnergy = delayBeats[publishIdx],
+            bars = delayBars[publishIdx].copyOf()
+        )
+        if (onFrame != null) {
+            onFrame.invoke(totalSamplesProcessed, frame)
+        } else {
+            FvkAudioEngine.publishVisualFrame(frame)
+        }
+
+    }
+
+    private fun fft(real: FloatArray, imag: FloatArray) {
+        val n = FFT_SIZE
+        var j = 0
+        for (i in 1 until n) {
+            var bit = n shr 1
+            while (j and bit != 0) {
+                j = j xor bit
+                bit = bit shr 1
+            }
+            j = j xor bit
+            if (i < j) {
+                val tr = real[i]
+                real[i] = real[j]
+                real[j] = tr
+                val ti = imag[i]
+                imag[i] = imag[j]
+                imag[j] = ti
+            }
+        }
+
+        var len = 2
+        while (len <= n) {
+            val half = len shr 1
+            val angle = -2.0 * PI / len
+            val wLenCos = cos(angle).toFloat()
+            val wLenSin = sin(angle).toFloat()
+            var i = 0
+            while (i < n) {
+                var wCos = 1f
+                var wSin = 0f
+                for (k in 0 until half) {
+                    val u = i + k
+                    val v = u + half
+                    val vr = real[v] * wCos - imag[v] * wSin
+                    val vi = real[v] * wSin + imag[v] * wCos
+                    real[v] = real[u] - vr
+                    imag[v] = imag[u] - vi
+                    real[u] += vr
+                    imag[u] += vi
+                    val nextCos = wCos * wLenCos - wSin * wLenSin
+                    wSin = wCos * wLenSin + wSin * wLenCos
+                    wCos = nextCos
+                }
+                i += len
+            }
+            len = len shl 1
         }
     }
 
     fun reset() {
+        pcmRing.fill(0f)
+        ringWriteIdx = 0
+        hopCounter = 0
         lpState = 0f
-        energySum = 0.0
-        sampleCounter = 0
-        peakEnvelope = 0.08f
-        smoothOutput = 0f
-        FvkAudioEngine.publishBeatEnergy(0f)
+        lowEnergySum = 0.0
+        avgLowRms = 0.08f
+        peakLowRms = 0.14f
+        specCeiling = 0.42f
+        delayBeats.fill(0f)
+        delayBars.forEach { it.fill(0f) }
+        delayWriteIdx = 0
+        totalSamplesProcessed = 0L
+        if (onFrame == null) FvkAudioEngine.publishVisualFrame(AudioVisualFrame.EMPTY)
+    }
+
+    companion object {
+        private const val FFT_SIZE = 1024
+        private const val FFT_MASK = FFT_SIZE - 1
+        private const val BAR_COUNT = AudioVisualFrame.BAR_COUNT
+        private const val DELAY_FRAMES = 5
+
+        private val HANN_WINDOW = FloatArray(FFT_SIZE) { i ->
+            (0.5 * (1.0 - cos(2.0 * PI * i / (FFT_SIZE - 1)))).toFloat()
+        }
     }
 }
