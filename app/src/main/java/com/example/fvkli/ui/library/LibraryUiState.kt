@@ -60,6 +60,9 @@ data class LibraryUiState(
     val isRightHandedLayout: Boolean = true,
     val smartNormalization: Boolean = false,
 
+    val beatGlowEnabled: Boolean = true,
+    val coverVisualizerEnabled: Boolean = true,
+
     val showSettingsScreen: Boolean = false,
     val showDownloadsScreen: Boolean = false,
     val showSearchScreen: Boolean = false,

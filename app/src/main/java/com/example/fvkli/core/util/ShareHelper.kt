@@ -14,6 +14,19 @@ import java.io.File
 
 object ShareHelper {
 
+    private val TIKTOK_PACKAGES = listOf(
+        "com.zhiliaoapp.musically",
+        "com.ss.android.ugc.trill"
+    )
+
+    private fun fileProviderUri(context: Context, file: File): Uri {
+        return FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            file
+        )
+    }
+
     suspend fun shareTracks(context: Context, tracks: List<Track>) {
         if (tracks.isEmpty()) return
 
@@ -47,11 +60,7 @@ object ShareHelper {
                 val tempFile = File(shareDir, "$candidate.$ext")
                 runCatching {
                     track.file.copyTo(tempFile, overwrite = true)
-                    FileProvider.getUriForFile(
-                        context,
-                        "${context.packageName}.fileprovider",
-                        tempFile
-                    )
+                    fileProviderUri(context, tempFile)
                 }.onSuccess { result.add(it) }
                     .onFailure { Log.e("ShareHelper", "Failed to prepare track ${track.id}", it) }
             }
@@ -105,11 +114,7 @@ object ShareHelper {
                 }
                 val outFile = File(shareDir, fileName)
                 outFile.writeText(jsonContent)
-                FileProvider.getUriForFile(
-                    context,
-                    "${context.packageName}.fileprovider",
-                    outFile
-                )
+                fileProviderUri(context, outFile)
             }.onFailure {
                 Log.e("ShareHelper", "Failed to prepare backup file", it)
             }.getOrNull()
@@ -135,5 +140,59 @@ object ShareHelper {
                 Log.e("ShareHelper", "Failed to launch share chooser", it)
             }.getOrDefault(false)
         }
+    }
+
+    fun findInstalledTikTokPackage(context: Context): String? {
+        val pm = context.packageManager
+        for (pkg in TIKTOK_PACKAGES) {
+            val probe = Intent(Intent.ACTION_SEND).apply {
+                type = "video/mp4"
+                setPackage(pkg)
+            }
+            if (pm.resolveActivity(probe, 0) != null) {
+                return pkg
+            }
+        }
+        return null
+    }
+
+    fun shareVideoToTikTok(context: Context, videoFile: File): Boolean {
+        val uri = fileProviderUri(context, videoFile)
+        val tiktokPkg = findInstalledTikTokPackage(context)
+        if (tiktokPkg != null) {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "video/mp4"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newUri(context.contentResolver, "FVKLI Video", uri)
+                setPackage(tiktokPkg)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (context !is Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            val started = runCatching { context.startActivity(intent) }
+                .onFailure { Log.e("ShareHelper", "Failed to open TikTok share", it) }
+                .isSuccess
+            if (started) return true
+        }
+        shareVideo(context, videoFile)
+        return false
+    }
+
+    fun shareVideo(context: Context, videoFile: File) {
+        val uri = fileProviderUri(context, videoFile)
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "video/mp4"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newUri(context.contentResolver, "FVKLI Video", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(sendIntent, "Share video").apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        context.startActivity(chooser)
     }
 }

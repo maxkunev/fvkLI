@@ -378,7 +378,10 @@ object AudioPlayer {
         val ctrl = controller ?: return
         if (ctrl.isPlaying) ctrl.pause() else ctrl.play()
     }
-
+    fun pause() {
+        val ctrl = controller ?: return
+        if (ctrl.isPlaying) ctrl.pause()
+    }
     fun toggleShuffle() {
         val ctrl = controller ?: return
         val nextShuffle = !_playbackState.value.shuffleEnabled

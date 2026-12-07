@@ -6,6 +6,7 @@ import com.example.fvkli.models.TrackSwipeAction
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import com.example.fvkli.models.TrackTransitionMode
 
 class UserPreferences(context: Context) {
 
@@ -41,6 +42,7 @@ class UserPreferences(context: Context) {
             prefs.edit().putString(KEY_TRACK_SWIPE_ACTION, value.name).apply()
             _trackSwipeActionFlow.value = value
         }
+
     var verticalCoverSwipe: Boolean
         get() = prefs.getBoolean(KEY_VERTICAL_COVER_SWIPE, false)
         set(value) {
@@ -54,12 +56,39 @@ class UserPreferences(context: Context) {
             prefs.edit().putBoolean(KEY_SMART_NORMALIZATION, value).apply()
             _smartNormalizationFlow.value = value
         }
+
+    var trackTransitionMode: TrackTransitionMode
+        get() = runCatching {
+            TrackTransitionMode.valueOf(
+                prefs.getString(KEY_TRACK_TRANSITION_MODE, TrackTransitionMode.OFF.name)
+                    ?: TrackTransitionMode.OFF.name
+            )
+        }.getOrDefault(TrackTransitionMode.OFF)
+        set(value) {
+            prefs.edit().putString(KEY_TRACK_TRANSITION_MODE, value.name).apply()
+            _trackTransitionModeFlow.value = value
+        }
+    var beatGlowEnabled: Boolean
+        get() = prefs.getBoolean(KEY_BEAT_GLOW_ENABLED, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_BEAT_GLOW_ENABLED, value).apply()
+            _beatGlowEnabledFlow.value = value
+        }
+
+    var coverVisualizerEnabled: Boolean
+        get() = prefs.getBoolean(KEY_COVER_VISUALIZER_ENABLED, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_COVER_VISUALIZER_ENABLED, value).apply()
+            _coverVisualizerEnabledFlow.value = value
+        }
+
     var isRightHandedLayout: Boolean
         get() = prefs.getBoolean(KEY_IS_RIGHT_HANDED_LAYOUT, true)
         set(value) {
             prefs.edit().putBoolean(KEY_IS_RIGHT_HANDED_LAYOUT, value).apply()
             _isRightHandedLayoutFlow.value = value
         }
+
     var shuffleEnabled: Boolean
         get() = prefs.getBoolean(KEY_SHUFFLE_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_SHUFFLE_ENABLED, value).apply()
@@ -111,21 +140,33 @@ class UserPreferences(context: Context) {
         private const val KEY_LAST_SCOPE_TYPE = "last_scope_type"
         private const val KEY_LAST_SCOPE_PLAYLIST_ID = "last_scope_playlist_id"
         private const val KEY_SMART_NORMALIZATION = "smart_normalization"
+        private const val KEY_BEAT_GLOW_ENABLED = "beat_glow_enabled"
+        private const val KEY_COVER_VISUALIZER_ENABLED = "cover_visualizer_enabled"
+        private const val KEY_VERTICAL_COVER_SWIPE = "vertical_cover_swipe"
+        private const val KEY_IS_RIGHT_HANDED_LAYOUT = "is_right_handed_layout"
+
+        private const val KEY_TRACK_TRANSITION_MODE = "track_transition_mode"
+
+        private val _trackTransitionModeFlow = MutableStateFlow<TrackTransitionMode?>(null)
+        val trackTransitionModeFlow: StateFlow<TrackTransitionMode?> = _trackTransitionModeFlow.asStateFlow()
+        const val SCOPE_LOOSE = "LOOSE"
+        const val SCOPE_ALL = "ALL"
+        const val SCOPE_PLAYLIST = "PLAYLIST"
 
         private val _smartNormalizationFlow = MutableStateFlow<Boolean?>(null)
         val smartNormalizationFlow: StateFlow<Boolean?> = _smartNormalizationFlow.asStateFlow()
-        private const val KEY_VERTICAL_COVER_SWIPE = "vertical_cover_swipe"
-        private const val KEY_IS_RIGHT_HANDED_LAYOUT = "is_right_handed_layout"
+
+        private val _beatGlowEnabledFlow = MutableStateFlow<Boolean?>(null)
+        val beatGlowEnabledFlow: StateFlow<Boolean?> = _beatGlowEnabledFlow.asStateFlow()
+
+        private val _coverVisualizerEnabledFlow = MutableStateFlow<Boolean?>(null)
+        val coverVisualizerEnabledFlow: StateFlow<Boolean?> = _coverVisualizerEnabledFlow.asStateFlow()
 
         private val _verticalCoverSwipeFlow = MutableStateFlow<Boolean?>(null)
         val verticalCoverSwipeFlow: StateFlow<Boolean?> = _verticalCoverSwipeFlow.asStateFlow()
 
         private val _isRightHandedLayoutFlow = MutableStateFlow<Boolean?>(null)
         val isRightHandedLayoutFlow: StateFlow<Boolean?> = _isRightHandedLayoutFlow.asStateFlow()
-
-        const val SCOPE_LOOSE = "LOOSE"
-        const val SCOPE_ALL = "ALL"
-        const val SCOPE_PLAYLIST = "PLAYLIST"
 
         private val _trackSwipeActionFlow = MutableStateFlow<TrackSwipeAction?>(null)
         val trackSwipeActionFlow: StateFlow<TrackSwipeAction?> = _trackSwipeActionFlow.asStateFlow()

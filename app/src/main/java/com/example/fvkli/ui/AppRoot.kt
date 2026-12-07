@@ -39,6 +39,8 @@ import com.example.fvkli.ui.settings.SettingsScreen
 import kotlinx.coroutines.launch
 import com.example.fvkli.ui.search.SearchScreen
 import com.example.fvkli.ui.components.common.FloatingMenuToggleRow
+import com.example.fvkli.models.Track
+import com.example.fvkli.ui.player.VideoExportScreen
 
 @Composable
 fun AppRoot(
@@ -52,6 +54,8 @@ fun AppRoot(
     val downloadQueueState by viewModel.downloadQueueState.collectAsState()
 
     var fabOffset by remember { mutableStateOf(Offset.Zero) }
+    var videoExportTrack by remember { mutableStateOf<Track?>(null) }
+    var videoExportStartPosMs by remember { mutableStateOf(0L) }
     var sortButtonOffset by remember { mutableStateOf(Offset.Zero) }
 
     val localFilePicker = rememberLauncherForActivityResult(
@@ -97,6 +101,10 @@ fun AppRoot(
         targetValue = if (uiState.isOverlayOpen) 14.dp else 0.dp,
         label = "bgBlur"
     )
+    val shelfBlurRadius by animateDpAsState(
+        targetValue = if (uiState.isOverlayOpen && !uiState.showExpandedPlaylists) 14.dp else 0.dp,
+        label = "shelfBlur"
+    )
     val currentTrack = remember(uiState.tracks, playbackState.currentTrackId) {
         uiState.tracks.find { it.id == playbackState.currentTrackId }
     }
@@ -132,13 +140,14 @@ fun AppRoot(
             onTrackLongClick = viewModel::onTrackLongClick,
             onTrackSwipeAction = viewModel::onTrackSwipeAction,
             onScrollRequestConsumed = viewModel::consumeScrollToTrackRequest,
-            modifier = Modifier.blur(blurRadius)
+            blurRadius = blurRadius,
+            shelfBlurRadius = shelfBlurRadius
         )
 
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .blur(blurRadius)
+                .then(if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier)
         ) {
             MiniPlayer(
                 track = currentTrack,
@@ -253,6 +262,12 @@ fun AppRoot(
                 onToggleShuffle = { AudioPlayer.toggleShuffle() },
                 onToggleRepeatOne = { AudioPlayer.toggleRepeatOne() },
                 onEdit = viewModel::openEditTrackDialog,
+                onShare = viewModel::shareTrack,
+                onCreateVideo = { target ->
+                    videoExportStartPosMs = AudioPlayer.getCurrentPosition()
+                    AudioPlayer.pause()
+                    videoExportTrack = target
+                },
                 onAddOrMoveToPlaylist = { viewModel.openPlaylistPicker(listOf(it.id)) },
                 onRemoveFromPlaylist = viewModel::requestRemoveFromPlaylist,
                 onDelete = viewModel::openDeleteTrackDialog,
@@ -260,6 +275,8 @@ fun AppRoot(
                 verticalCoverSwipe = uiState.verticalCoverSwipe,
                 smartNormalizationEnabled = uiState.smartNormalization,
                 onToggleSmartNormalization = viewModel::toggleSmartNormalization,
+                beatGlowEnabled = uiState.beatGlowEnabled,
+                coverVisualizerEnabled = uiState.coverVisualizerEnabled,
             )
         }
 
@@ -292,6 +309,14 @@ fun AppRoot(
             playlists = uiState.playlists,
             onImportStarted = { viewModel.setSettingsVisible(false) },
             onClose = { viewModel.setSettingsVisible(false) }
+        )
+
+        VideoExportScreen(
+            track = videoExportTrack,
+            audioEffects = playbackState.audioEffects,
+            initialPositionMs = videoExportStartPosMs,
+            smartNormalizationEnabled = uiState.smartNormalization,
+            onClose = { videoExportTrack = null }
         )
     }
 

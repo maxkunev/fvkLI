@@ -50,7 +50,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             trackSwipeAction = userPrefs.trackSwipeAction,
             verticalCoverSwipe = userPrefs.verticalCoverSwipe,
             isRightHandedLayout = userPrefs.isRightHandedLayout,
-            smartNormalization = userPrefs.smartNormalization
+            smartNormalization = userPrefs.smartNormalization,
+            beatGlowEnabled = userPrefs.beatGlowEnabled,
+            coverVisualizerEnabled = userPrefs.coverVisualizerEnabled
         )
     )
     val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
@@ -100,6 +102,20 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 .collect { enabled ->
                     updateState { it.copy(smartNormalization = enabled) }
                     AudioPlayer.setSmartNormalizationEnabled(appContext, enabled)
+                }
+        }
+        viewModelScope.launch {
+            UserPreferences.beatGlowEnabledFlow
+                .filterNotNull()
+                .collect { enabled ->
+                    updateState { it.copy(beatGlowEnabled = enabled) }
+                }
+        }
+        viewModelScope.launch {
+            UserPreferences.coverVisualizerEnabledFlow
+                .filterNotNull()
+                .collect { enabled ->
+                    updateState { it.copy(coverVisualizerEnabled = enabled) }
                 }
         }
         refreshLibrary()
