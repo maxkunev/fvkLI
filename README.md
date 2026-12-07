@@ -32,22 +32,22 @@
 </p>
 
 <table>
-  <tr>
-    <th align="center" width="450">Creating a Video (Workflow)</th>
-    <th align="center" width="450">On-Device Output (🔊 Audio)</th>
-  </tr>
-  <tr>
-    <td align="center" width="450">
+<tr>
+<th align="center" width="500">Creating a Video (Workflow)</th>
+<th align="center" width="500">On-Device Output (🔊 Audio)</th>
+</tr>
+<tr>
+<td align="center" width="500">
 
-[https://github.com/user-attachments/assets/PASTE_CREATING_VIDEO_LINK](https://github.com/user-attachments/assets/e84a8b04-6831-40d6-bed4-e440ab063fd1)
+https://github.com/user-attachments/assets/e84a8b04-6831-40d6-bed4-e440ab063fd1
 
-    </td>
-    <td align="center" width="450">
+</td>
+<td align="center" width="500">
 
-[https://github.com/user-attachments/assets/PASTE_RESULT_VIDEO_LINK](https://github.com/user-attachments/assets/70128d0c-71a0-49a2-83e2-d9272d7e6f7a)
+https://github.com/user-attachments/assets/70128d0c-71a0-49a2-83e2-d9272d7e6f7a
 
-    </td>
-  </tr>
+</td>
+</tr>
 </table>
 
 ## Screenshots
