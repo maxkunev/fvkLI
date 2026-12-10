@@ -225,14 +225,15 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     private fun syncQueueWithCurrentOrder() {
         val state = _uiState.value
-        val curId = playbackState.value.currentTrackId ?: return
+        val pb = playbackState.value
+        val curId = pb.currentTrackId ?: return
         val playing = state.tracks.find { it.id == curId } ?: return
         val scopeTracks = when (val scope = state.playbackScope) {
             PlaybackScope.AllTracks -> state.tracks
             PlaybackScope.LooseTracks -> state.tracks.filter { it.playlistId == null }
             is PlaybackScope.Playlist -> state.tracks.filter { it.playlistId == scope.playlistId }
         }
-        val effectiveTracks = if (scopeTracks.any { it.id == curId }) {
+        val effectiveTracks = if (pb.isPlayingFromManualQueue || scopeTracks.any { it.id == curId }) {
             scopeTracks
         } else {
             state.tracks.filter { it.playlistId == playing.playlistId }
@@ -303,7 +304,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             showExpandedPlaylists = false,
             activeDialog = null,
             showDownloadsScreen = true,
-            showSearchScreen = false
+            showSearchScreen = false,
+            showQueueScreen = false
         )
     }
 
@@ -340,7 +342,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             updateState { it.copy(playbackScope = scope) }
             persistPlaybackScope(scope)
             if (isSameTrackDifferentScope) {
-                AudioPlayer.updateQueueAroundCurrent(state.sortedTracks)
+                AudioPlayer.updateQueueAroundCurrent(
+                    newTracks = state.sortedTracks,
+                    promoteCurrentToBase = true
+                )
                 if (!playbackState.value.isPlaying) {
                     AudioPlayer.togglePlayPause()
                 }
@@ -362,6 +367,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         when (state.trackSwipeAction) {
             TrackSwipeAction.NONE -> Unit
             TrackSwipeAction.DELETE -> openDeleteTrackDialog(track)
+            TrackSwipeAction.QUEUE -> addToQueue(track)
             TrackSwipeAction.SHARE -> shareTrack(track)
             TrackSwipeAction.PLAYLIST -> {
                 if (track.playlistId != null) {
@@ -515,6 +521,34 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun setQueueVisible(visible: Boolean) = updateState { it.copy(showQueueScreen = visible) }
+
+    fun addToQueue(track: Track) {
+        val state = _uiState.value
+        val wasEmpty = playbackState.value.currentTrackId == null
+        if (wasEmpty) {
+            val scope = state.currentViewScope
+            updateState { it.copy(playbackScope = scope) }
+            persistPlaybackScope(scope)
+        }
+        val addedToUpcoming = AudioPlayer.addToManualQueue(
+            track = track,
+            fallbackScopeTracks = state.sortedTracks
+        )
+        emitToast(if (addedToUpcoming) "Added to queue" else "Ready to play")
+    }
+
+    fun removeFromQueue(entryId: Long) {
+        AudioPlayer.removeFromManualQueue(entryId)
+    }
+
+    fun clearQueue() {
+        AudioPlayer.clearManualQueue()
+    }
+
+    fun playQueueItem(entryId: Long) {
+        AudioPlayer.playManualQueueEntry(entryId)
+    }
     fun onSharedUrlReceived(sharedUrl: String) {
         updateState {
             it.copy(
@@ -528,7 +562,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 downloadTargetPlaylistId = it.activePlaylistId,
                 isCreatingDownloadPlaylist = false,
                 newDownloadPlaylistName = "",
-                showSearchScreen = false
+                showSearchScreen = false,
+                showQueueScreen = false
             )
         }
     }
@@ -872,7 +907,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 showAddMenu = false,
                 showSortMenu = false,
                 showExpandedPlaylists = false,
-                showSearchScreen = true
+                showSearchScreen = true,
+                showQueueScreen = false
             )
         }
     }

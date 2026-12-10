@@ -63,6 +63,7 @@ fun LibraryScreen(
     onAddOrMoveSelectedTracks: () -> Unit,
     onShareSelectedTracks: () -> Unit,
     onDeleteSelectedTracks: () -> Unit,
+    onQueueBadgeClick: () -> Unit,
     onSearchClick: () -> Unit,
     onOpenSettings: () -> Unit,
     onToggleShowAllTracks: (Boolean) -> Unit,
@@ -90,7 +91,8 @@ fun LibraryScreen(
     val playlistNamesById = remember(uiState.playlists) {
         uiState.playlists.associate { it.id to it.name }
     }
-    val hideDownloadBadge = uiState.isSelectionMode || uiState.showDownloadsScreen
+    val hideBadges = uiState.isSelectionMode
+    val badgesEnabled = !uiState.showDownloadsScreen && !uiState.showQueueScreen
 
     val gridState = rememberLazyGridState()
 
@@ -124,10 +126,14 @@ fun LibraryScreen(
             Box(modifier = contentBlurModifier) {
                 DownloadFab(
                     queueState = downloadQueueState,
-                    hideBadge = hideDownloadBadge,
+                    hideBadge = hideBadges,
+                    playbackQueueCount = playbackState.manualQueue.size,
+                    hideQueueBadge = hideBadges,
+                    badgesEnabled = badgesEnabled,
                     bottomPadding = fabBottomPadding,
                     onFabClick = onFabClick,
                     onBadgeClick = onDownloadBadgeClick,
+                    onQueueBadgeClick = onQueueBadgeClick,
                     onFabPositioned = onFabPositioned
                 )
             }

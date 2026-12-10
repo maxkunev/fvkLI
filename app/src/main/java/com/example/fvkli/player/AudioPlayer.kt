@@ -3,6 +3,7 @@ package com.example.fvkli.player
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.os.Bundle
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
@@ -26,6 +27,11 @@ import kotlinx.coroutines.flow.update
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+data class ManualQueueItem(
+    val entryId: Long,
+    val trackId: String
+)
+
 data class PlaybackState(
     val isConnected: Boolean = false,
     val currentTrackId: String? = null,
@@ -34,7 +40,9 @@ data class PlaybackState(
     val repeatOneEnabled: Boolean = false,
     val audioEffects: TrackAudioEffects = TrackAudioEffects(),
     val previousTrackId: String? = null,
-    val nextTrackId: String? = null
+    val nextTrackId: String? = null,
+    val manualQueue: List<ManualQueueItem> = emptyList(),
+    val isPlayingFromManualQueue: Boolean = false
 ) {
     val playbackSpeed: Float
         get() = audioEffects.speed
@@ -51,9 +59,12 @@ object AudioPlayer {
     private var userPrefs: UserPreferences? = null
     private var appContext: Context? = null
 
-
     private val trackEffects = mutableMapOf<String, TrackAudioEffects>()
     private var wasPlaying = false
+
+    private var nextQueueEntryId: Long = 1L
+    private var activeManualEntryId: Long? = null
+    private var lastBaseTrackId: String? = null
 
     private val _playbackState = MutableStateFlow(PlaybackState())
     val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
@@ -86,6 +97,58 @@ object AudioPlayer {
         FvkAudioEngine.setSmartNormalizationEnabled(appContext, enabled)
     }
 
+    private fun syncQueueCountersFromController(ctrl: MediaController) {
+        var maxId = 0L
+        for (i in 0 until ctrl.mediaItemCount) {
+            val id = DualDeckPlayer.getManualQueueEntryId(ctrl.getMediaItemAt(i))
+            if (id != null && id > maxId) maxId = id
+        }
+        if (maxId >= nextQueueEntryId) {
+            nextQueueEntryId = maxId + 1L
+        }
+        val curItem = ctrl.currentMediaItem
+        val curManualId = DualDeckPlayer.getManualQueueEntryId(curItem)
+        activeManualEntryId = curManualId
+        if (curManualId == null && curItem != null) {
+            lastBaseTrackId = curItem.mediaId
+        }
+    }
+
+    private fun extractUpcomingManualMediaItems(ctrl: MediaController): List<MediaItem> {
+        val count = ctrl.mediaItemCount
+        if (count <= 0) return emptyList()
+        val curIdx = ctrl.currentMediaItemIndex
+        val list = ArrayList<Pair<Long, MediaItem>>()
+        for (i in 0 until count) {
+            if (i == curIdx) continue
+            val item = ctrl.getMediaItemAt(i)
+            val entryId = DualDeckPlayer.getManualQueueEntryId(item)
+            if (entryId != null) {
+                list.add(entryId to item)
+            }
+        }
+        list.sortBy { it.first }
+        return list.map { it.second }
+    }
+
+    private fun extractUpcomingManualQueue(ctrl: MediaController): List<ManualQueueItem> {
+        return extractUpcomingManualMediaItems(ctrl).mapNotNull { item ->
+            val entryId = DualDeckPlayer.getManualQueueEntryId(item) ?: return@mapNotNull null
+            ManualQueueItem(entryId = entryId, trackId = item.mediaId)
+        }
+    }
+
+    private fun removeManualEntryFromController(ctrl: MediaController, entryId: Long) {
+        val curIdx = ctrl.currentMediaItemIndex
+        for (i in ctrl.mediaItemCount - 1 downTo 0) {
+            if (i == curIdx) continue
+            if (DualDeckPlayer.getManualQueueEntryId(ctrl.getMediaItemAt(i)) == entryId) {
+                ctrl.removeMediaItem(i)
+                break
+            }
+        }
+    }
+
     fun connect(context: Context) {
         val appContext = context.applicationContext
         this.appContext = appContext
@@ -104,6 +167,7 @@ object AudioPlayer {
                 .onSuccess { ctrl ->
                     controller = ctrl
                     applySavedModesToController(ctrl)
+                    syncQueueCountersFromController(ctrl)
                     wasPlaying = ctrl.isPlaying
 
                     val activeId = ctrl.currentMediaItem?.mediaId
@@ -127,6 +191,16 @@ object AudioPlayer {
                         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                             val newId = mediaItem?.mediaId
                             val prevId = _playbackState.value.currentTrackId
+
+                            val newManualEntryId = DualDeckPlayer.getManualQueueEntryId(mediaItem)
+                            val prevManualEntryId = activeManualEntryId
+                            activeManualEntryId = newManualEntryId
+                            if (newManualEntryId == null && newId != null) {
+                                lastBaseTrackId = newId
+                            }
+                            if (prevManualEntryId != null && prevManualEntryId != newManualEntryId) {
+                                removeManualEntryFromController(ctrl, prevManualEntryId)
+                            }
 
                             if (newId != null && newId != prevId &&
                                 reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK &&
@@ -181,6 +255,8 @@ object AudioPlayer {
         controllerFuture = null
         controller = null
         wasPlaying = false
+        activeManualEntryId = null
+        lastBaseTrackId = null
         _playbackState.value = PlaybackState()
     }
 
@@ -272,6 +348,13 @@ object AudioPlayer {
             ?: overrideTrackId?.let { trackEffects[it] }
             ?: TrackAudioEffects(speed = sanitizeSpeed(ctrl.playbackParameters.speed))
 
+        val curManualId = DualDeckPlayer.getManualQueueEntryId(ctrl.currentMediaItem)
+        activeManualEntryId = curManualId
+        if (curManualId == null && overrideTrackId != null) {
+            lastBaseTrackId = overrideTrackId
+        }
+        val upcomingManual = extractUpcomingManualQueue(ctrl)
+
         _playbackState.value = PlaybackState(
             isConnected = true,
             currentTrackId = overrideTrackId,
@@ -280,20 +363,29 @@ object AudioPlayer {
             repeatOneEnabled = repeatOne,
             audioEffects = if (overrideTrackId != null) resolvedEffects else TrackAudioEffects(),
             previousTrackId = prevId,
-            nextTrackId = nextId
+            nextTrackId = nextId,
+            manualQueue = upcomingManual,
+            isPlayingFromManualQueue = curManualId != null
         )
         if (nextId != null) {
             FvkAudioEngine.prefetchGainIfNeeded(appContext, nextId)
         }
     }
 
-    private fun Track.toMediaItem(): MediaItem {
+    private fun Track.toMediaItem(manualEntryId: Long? = null): MediaItem {
         val metaBuilder = MediaMetadata.Builder()
             .setTitle(title)
             .setArtist(artist)
 
         coverFile?.let { file ->
             metaBuilder.setArtworkUri(Uri.fromFile(file))
+        }
+        if (manualEntryId != null) {
+            metaBuilder.setExtras(
+                Bundle().apply {
+                    putLong(DualDeckPlayer.EXTRA_MANUAL_QUEUE_ENTRY_ID, manualEntryId)
+                }
+            )
         }
 
         val builder = MediaItem.Builder()
@@ -322,6 +414,11 @@ object AudioPlayer {
             return
         }
 
+        // Сохраняем ожидающую ручную очередь; если текущий трек был из очереди, он не попадает сюда и автоматически убирается
+        val preservedManual = extractUpcomingManualMediaItems(ctrl)
+        activeManualEntryId = null
+        lastBaseTrackId = clickedTrack.id
+
         tracks.forEach {
             val clean = sanitizeEffects(it.audioEffects)
             trackEffects[it.id] = clean
@@ -334,8 +431,19 @@ object AudioPlayer {
         ctrl.shuffleModeEnabled = shuffle
 
         val startIndex = tracks.indexOfFirst { it.id == clickedTrack.id }.coerceAtLeast(0)
-        ctrl.setMediaItems(tracks.map { it.toMediaItem() }, startIndex, 0L)
-        applyEffectsToPlayer(ctrl, clickedTrack.id,targetEffects)
+        val baseItems = tracks.map { it.toMediaItem() }
+        val combinedItems = if (preservedManual.isEmpty() || baseItems.isEmpty()) {
+            baseItems
+        } else {
+            ArrayList<MediaItem>(baseItems.size + preservedManual.size).apply {
+                addAll(baseItems.subList(0, startIndex + 1))
+                addAll(preservedManual)
+                addAll(baseItems.subList(startIndex + 1, baseItems.size))
+            }
+        }
+
+        ctrl.setMediaItems(combinedItems, startIndex, 0L)
+        applyEffectsToPlayer(ctrl, clickedTrack.id, targetEffects)
         ctrl.prepare()
         ctrl.play()
 
@@ -347,6 +455,84 @@ object AudioPlayer {
             overrideTrackId = clickedTrack.id,
             overrideEffects = targetEffects
         )
+    }
+
+    fun addToManualQueue(track: Track, fallbackScopeTracks: List<Track> = emptyList()): Boolean {
+        val ctrl = controller ?: return false
+
+        val clean = sanitizeEffects(track.audioEffects)
+        trackEffects[track.id] = clean
+        FvkAudioEngine.putTrackEffects(track.id, clean, file = track.file, gainDb = track.gainDb)
+
+        // Если плеер пуст — подготавливаем выбранный трек в контексте, чтобы следующие добавления встали сразу за ним
+        if (ctrl.mediaItemCount == 0 || ctrl.currentMediaItemIndex == C.INDEX_UNSET) {
+            val baseList = if (fallbackScopeTracks.any { it.id == track.id }) {
+                fallbackScopeTracks
+            } else {
+                listOf(track)
+            }
+            restoreSession(baseList, track, 0L)
+            return false
+        }
+
+        val entryId = nextQueueEntryId++
+        val curIdx = ctrl.currentMediaItemIndex
+        var insertIdx = curIdx + 1
+        while (insertIdx < ctrl.mediaItemCount &&
+            DualDeckPlayer.getManualQueueEntryId(ctrl.getMediaItemAt(insertIdx)) != null
+        ) {
+            insertIdx++
+        }
+
+        ctrl.addMediaItem(insertIdx, track.toMediaItem(manualEntryId = entryId))
+        refreshStateFromController(ctrl)
+        return true
+    }
+
+    fun removeFromManualQueue(entryId: Long) {
+        val ctrl = controller ?: return
+        removeManualEntryFromController(ctrl, entryId)
+        refreshStateFromController(ctrl)
+    }
+
+    fun clearManualQueue() {
+        val ctrl = controller ?: return
+        val curIdx = ctrl.currentMediaItemIndex
+        for (i in ctrl.mediaItemCount - 1 downTo 0) {
+            if (i == curIdx) continue
+            if (DualDeckPlayer.getManualQueueEntryId(ctrl.getMediaItemAt(i)) != null) {
+                ctrl.removeMediaItem(i)
+            }
+        }
+        refreshStateFromController(ctrl)
+    }
+
+    fun playManualQueueEntry(entryId: Long) {
+        val ctrl = controller ?: return
+        val curIdx = ctrl.currentMediaItemIndex
+        if (curIdx == C.INDEX_UNSET) return
+
+        var targetIdx = -1
+        for (i in 0 until ctrl.mediaItemCount) {
+            if (i != curIdx && DualDeckPlayer.getManualQueueEntryId(ctrl.getMediaItemAt(i)) == entryId) {
+                targetIdx = i
+                break
+            }
+        }
+        if (targetIdx < 0) return
+
+        val desiredIdx = if (targetIdx > curIdx) curIdx + 1 else curIdx
+        if (targetIdx != desiredIdx) {
+            ctrl.moveMediaItem(targetIdx, desiredIdx)
+            targetIdx = desiredIdx
+        }
+
+        disableRepeatOneInternal(ctrl)
+        ctrl.seekTo(targetIdx, 0L)
+        if (!ctrl.isPlaying) {
+            ctrl.play()
+        }
+        refreshStateFromController(ctrl)
     }
 
     fun restoreSession(tracks: List<Track>, track: Track, positionMs: Long) {
@@ -362,9 +548,12 @@ object AudioPlayer {
         val safePosition = positionMs.coerceAtLeast(0L)
         val targetEffects = trackEffects[track.id] ?: sanitizeEffects(track.audioEffects)
 
+        activeManualEntryId = null
+        lastBaseTrackId = track.id
+
         applySavedModesToController(ctrl)
         ctrl.setMediaItems(tracks.map { it.toMediaItem() }, startIndex, safePosition)
-        applyEffectsToPlayer(ctrl, track.id,targetEffects)
+        applyEffectsToPlayer(ctrl, track.id, targetEffects)
         ctrl.prepare()
 
         refreshStateFromController(
@@ -378,10 +567,17 @@ object AudioPlayer {
         val ctrl = controller ?: return
         if (ctrl.isPlaying) ctrl.pause() else ctrl.play()
     }
+
     fun pause() {
         val ctrl = controller ?: return
         if (ctrl.isPlaying) ctrl.pause()
     }
+
+    fun play() {
+        val ctrl = controller ?: return
+        if (!ctrl.isPlaying) ctrl.play()
+    }
+
     fun toggleShuffle() {
         val ctrl = controller ?: return
         val nextShuffle = !_playbackState.value.shuffleEnabled
@@ -413,7 +609,7 @@ object AudioPlayer {
         FvkAudioEngine.putTrackEffects(trackId, clean)
         val ctrl = controller ?: return
         if (ctrl.currentMediaItem?.mediaId == trackId) {
-            applyEffectsToPlayer(ctrl, trackId,clean)
+            applyEffectsToPlayer(ctrl, trackId, clean)
             _playbackState.update { it.copy(audioEffects = clean) }
         }
     }
@@ -453,43 +649,47 @@ object AudioPlayer {
         FvkAudioEngine.putTrackEffects(track.id, clean, file = track.file, gainDb = track.gainDb)
 
         val ctrl = controller ?: return
-        val newItem = track.toMediaItem()
 
-        var targetIndex = -1
+        val matchingIndices = ArrayList<Int>()
         for (i in 0 until ctrl.mediaItemCount) {
             if (ctrl.getMediaItemAt(i).mediaId == track.id) {
-                targetIndex = i
-                break
+                matchingIndices.add(i)
             }
         }
-        if (targetIndex < 0) return
+        if (matchingIndices.isEmpty()) return
 
-        val isCurrent = ctrl.currentMediaItemIndex == targetIndex
+        for (targetIndex in matchingIndices.asReversed()) {
+            val existingEntryId = DualDeckPlayer.getManualQueueEntryId(ctrl.getMediaItemAt(targetIndex))
+            val newItem = track.toMediaItem(manualEntryId = existingEntryId)
+            val isCurrent = ctrl.currentMediaItemIndex == targetIndex
 
-        if (resetPositionIfCurrent) {
-            if (isCurrent) {
-                val wasPlaying = ctrl.isPlaying
-                ctrl.addMediaItem(targetIndex + 1, newItem)
-                ctrl.seekTo(targetIndex + 1, 0L)
-                ctrl.removeMediaItem(targetIndex)
-                if (ctrl.playbackState == Player.STATE_IDLE) {
-                    ctrl.prepare()
+            if (resetPositionIfCurrent) {
+                if (isCurrent) {
+                    val wasPlayingNow = ctrl.isPlaying
+                    ctrl.addMediaItem(targetIndex + 1, newItem)
+                    ctrl.seekTo(targetIndex + 1, 0L)
+                    ctrl.removeMediaItem(targetIndex)
+                    if (ctrl.playbackState == Player.STATE_IDLE) {
+                        ctrl.prepare()
+                    }
+                    if (wasPlayingNow && !ctrl.isPlaying) {
+                        ctrl.play()
+                    }
+                    userPrefs?.lastPositionMs = 0L
+                } else {
+                    ctrl.removeMediaItem(targetIndex)
+                    ctrl.addMediaItem(targetIndex, newItem)
                 }
-                if (wasPlaying && !ctrl.isPlaying) {
-                    ctrl.play()
-                }
-                userPrefs?.lastPositionMs = 0L
             } else {
-                ctrl.removeMediaItem(targetIndex)
-                ctrl.addMediaItem(targetIndex, newItem)
+                ctrl.replaceMediaItem(targetIndex, newItem)
             }
-        } else {
-            ctrl.replaceMediaItem(targetIndex, newItem)
         }
 
         if (ctrl.currentMediaItem?.mediaId == track.id) {
             applyEffectsToPlayer(ctrl, track.id, clean)
             refreshStateFromController(ctrl, overrideEffects = clean)
+        } else {
+            refreshStateFromController(ctrl)
         }
     }
 
@@ -497,13 +697,14 @@ object AudioPlayer {
         trackEffects.remove(trackId)
         FvkAudioEngine.removeTrackEffects(trackId)
         val ctrl = controller ?: return
-        for (i in 0 until ctrl.mediaItemCount) {
+        for (i in ctrl.mediaItemCount - 1 downTo 0) {
             if (ctrl.getMediaItemAt(i).mediaId == trackId) {
                 ctrl.removeMediaItem(i)
-                break
             }
         }
         if (ctrl.mediaItemCount == 0) {
+            activeManualEntryId = null
+            lastBaseTrackId = null
             userPrefs?.clearLastPlaybackSession()
             FvkAudioEngine.resetDsp()
             refreshStateFromController(ctrl, overrideTrackId = null, overrideEffects = TrackAudioEffects())
@@ -512,7 +713,10 @@ object AudioPlayer {
         }
     }
 
-    fun updateQueueAroundCurrent(newTracks: List<Track>) {
+    fun updateQueueAroundCurrent(
+        newTracks: List<Track>,
+        promoteCurrentToBase: Boolean = false
+    ) {
         newTracks.forEach {
             val clean = sanitizeEffects(it.audioEffects)
             trackEffects[it.id] = clean
@@ -520,11 +724,37 @@ object AudioPlayer {
         }
         val ctrl = controller ?: return
         val curId = _playbackState.value.currentTrackId ?: return
-        val newCurrentIdx = newTracks.indexOfFirst { it.id == curId }
-        if (newCurrentIdx < 0) return
-
         val curIdx = ctrl.currentMediaItemIndex
         if (curIdx == C.INDEX_UNSET || curIdx !in 0 until ctrl.mediaItemCount) return
+
+        val upcomingManual = extractUpcomingManualMediaItems(ctrl)
+        val isCurrentManual = DualDeckPlayer.getManualQueueEntryId(ctrl.getMediaItemAt(curIdx)) != null
+
+        val before: List<MediaItem>
+        val after: List<MediaItem>
+
+        if (isCurrentManual && !promoteCurrentToBase) {
+            val anchorIdx = lastBaseTrackId?.let { id -> newTracks.indexOfFirst { it.id == id } } ?: -1
+            if (anchorIdx >= 0) {
+                before = newTracks.subList(0, anchorIdx + 1).map { it.toMediaItem() }
+                after = newTracks.subList(anchorIdx + 1, newTracks.size).map { it.toMediaItem() }
+            } else {
+                before = emptyList()
+                after = newTracks.map { it.toMediaItem() }
+            }
+        } else {
+            val newCurrentIdx = newTracks.indexOfFirst { it.id == curId }
+            if (newCurrentIdx < 0) return
+
+            if (isCurrentManual && promoteCurrentToBase) {
+                val baseItem = newTracks[newCurrentIdx].toMediaItem(manualEntryId = null)
+                activeManualEntryId = null
+                lastBaseTrackId = curId
+                ctrl.replaceMediaItem(curIdx, baseItem)
+            }
+            before = newTracks.subList(0, newCurrentIdx).map { it.toMediaItem() }
+            after = newTracks.subList(newCurrentIdx + 1, newTracks.size).map { it.toMediaItem() }
+        }
 
         if (curIdx + 1 < ctrl.mediaItemCount) {
             ctrl.removeMediaItems(curIdx + 1, ctrl.mediaItemCount)
@@ -533,13 +763,15 @@ object AudioPlayer {
             ctrl.removeMediaItems(0, curIdx)
         }
 
-        val before = newTracks.subList(0, newCurrentIdx).map { it.toMediaItem() }
-        val after = newTracks.subList(newCurrentIdx + 1, newTracks.size).map { it.toMediaItem() }
         if (before.isNotEmpty()) {
             ctrl.addMediaItems(0, before)
         }
-        if (after.isNotEmpty()) {
-            ctrl.addMediaItems(ctrl.mediaItemCount, after)
+        val tail = ArrayList<MediaItem>(upcomingManual.size + after.size).apply {
+            addAll(upcomingManual)
+            addAll(after)
+        }
+        if (tail.isNotEmpty()) {
+            ctrl.addMediaItems(ctrl.mediaItemCount, tail)
         }
         refreshStateFromController(ctrl)
     }
@@ -551,6 +783,8 @@ object AudioPlayer {
         ctrl?.stop()
         ctrl?.clearMediaItems()
         wasPlaying = false
+        activeManualEntryId = null
+        lastBaseTrackId = null
         if (ctrl != null) {
             refreshStateFromController(ctrl, overrideTrackId = null, overrideEffects = TrackAudioEffects())
         } else {
@@ -560,7 +794,9 @@ object AudioPlayer {
                     isPlaying = false,
                     audioEffects = TrackAudioEffects(),
                     previousTrackId = null,
-                    nextTrackId = null
+                    nextTrackId = null,
+                    manualQueue = emptyList(),
+                    isPlayingFromManualQueue = false
                 )
             }
         }

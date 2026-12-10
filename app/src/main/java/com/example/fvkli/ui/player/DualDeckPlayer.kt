@@ -37,6 +37,8 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
+import android.media.AudioDeviceInfo
+import android.os.Build
 
 @UnstableApi
 class DualDeckPlayer private constructor(
@@ -83,6 +85,10 @@ class DualDeckPlayer private constructor(
     private var preloadedTrackId: String? = null
 
     private var mode: TrackTransitionMode = userPrefs.trackTransitionMode
+
+    private var earpieceRoutingActive: Boolean = ProximityEarController.earpieceRoutingActive.value
+
+    private var pendingEarpieceApplyRunnable: Runnable? = null
     private var masterVolume: Float = 1f
     private var activeFadeLevel: Float = 1f
     private var secondaryFadeLevel: Float = 0f
@@ -95,6 +101,56 @@ class DualDeckPlayer private constructor(
     private var suppressDeckEvents = false
     private var isReleased = false
 
+
+
+
+
+    private fun alignShuffleOrderOnPlayer(player: ExoPlayer) {
+        val count = player.mediaItemCount
+        if (!player.shuffleModeEnabled || count <= 1) return
+
+        val curIdx = player.currentMediaItemIndex
+        if (curIdx == C.INDEX_UNSET || curIdx !in 0 until count) return
+
+        val upcomingManual = ArrayList<Pair<Int, Long>>()
+        for (i in 0 until count) {
+            if (i == curIdx) continue
+            val entryId = getManualQueueEntryId(player.getMediaItemAt(i))
+            if (entryId != null) {
+                upcomingManual.add(i to entryId)
+            }
+        }
+        if (upcomingManual.isEmpty()) return
+        upcomingManual.sortBy { it.second }
+        val upcomingIndices = upcomingManual.map { it.first }
+        val upcomingSet = upcomingIndices.toHashSet()
+
+        val timeline = player.currentTimeline
+        if (timeline.isEmpty || timeline.windowCount != count) return
+
+        val currentOrder = ArrayList<Int>(count)
+        var idx = timeline.getFirstWindowIndex(true)
+        while (idx != C.INDEX_UNSET && currentOrder.size < count) {
+            currentOrder.add(idx)
+            idx = timeline.getNextWindowIndex(idx, Player.REPEAT_MODE_OFF, true)
+        }
+        if (currentOrder.size != count) return
+
+        val baseOrder = currentOrder.filter { it !in upcomingSet }
+        val curPos = baseOrder.indexOf(curIdx)
+        if (curPos < 0) return
+
+        val newOrder = ArrayList<Int>(count)
+        for (i in 0..curPos) newOrder.add(baseOrder[i])
+        newOrder.addAll(upcomingIndices)
+        for (i in (curPos + 1) until baseOrder.size) newOrder.add(baseOrder[i])
+
+        if (newOrder != currentOrder) {
+            player.setShuffleOrder(
+                ShuffleOrder.DefaultShuffleOrder(newOrder.toIntArray(), System.nanoTime())
+            )
+        }
+    }
     private val monitorRunnable = object : Runnable {
         override fun run() {
             if (isReleased || mode == TrackTransitionMode.OFF || !activeDeck.player.playWhenReady) return
@@ -207,9 +263,22 @@ class DualDeckPlayer private constructor(
                     onModeChanged(newMode)
                 }
         }
+
+        if (earpieceRoutingActive) {
+            applyAudioRoutingToDeck(
+                initialDeck,
+                currentAudioAttributes(),
+                ProximityEarController.findEarpieceDevice(appContext)
+            )
+        }
+
+        scope.launch {
+            ProximityEarController.earpieceRoutingActive.collect { active ->
+                onEarpieceRoutingChanged(active)
+            }
+        }
     }
 
-    // region Transition & Deck Management
 
     private fun onModeChanged(newMode: TrackTransitionMode) {
         if (isReleased || mode == newMode) return
@@ -241,10 +310,77 @@ class DualDeckPlayer private constructor(
             }
         }
     }
-
     private fun isCrossfadeMode(target: TrackTransitionMode): Boolean {
         return target == TrackTransitionMode.CROSSFADE_3S ||
                 target == TrackTransitionMode.CROSSFADE_6S
+    }
+    private fun currentAudioAttributes(): AudioAttributes {
+        return if (earpieceRoutingActive) {
+            AudioAttributes.Builder()
+                .setUsage(C.USAGE_VOICE_COMMUNICATION)
+                .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
+                .build()
+        } else {
+            AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                .build()
+        }
+    }
+
+    private fun applyAudioRoutingToDeck(
+        deck: Deck,
+        attrs: AudioAttributes,
+        preferredDevice: AudioDeviceInfo?
+    ) {
+        deck.player.setAudioAttributes(attrs, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            deck.player.setPreferredAudioDevice(preferredDevice)
+        }
+    }
+
+    private fun onEarpieceRoutingChanged(active: Boolean) {
+        if (isReleased || earpieceRoutingActive == active) return
+        earpieceRoutingActive = active
+        pendingEarpieceApplyRunnable?.let { handler.removeCallbacks(it) }
+        pendingEarpieceApplyRunnable = null
+
+        val attrs = currentAudioAttributes()
+        val preferredDevice = if (active) ProximityEarController.findEarpieceDevice(appContext) else null
+
+        if (active) {
+            // Кратковременно приглушаем на время переключения HAL в MODE_IN_COMMUNICATION,
+            // затем пересоздаём AudioTrack строго на STREAM_VOICE_CALL
+            activeDeck.player.volume = 0f
+            secondaryDeck?.player?.volume = 0f
+
+            val runnable = Runnable {
+                if (isReleased || !earpieceRoutingActive) return@Runnable
+                applyAudioRoutingToDeck(activeDeck, attrs, preferredDevice)
+                secondaryDeck?.let { applyAudioRoutingToDeck(it, attrs, preferredDevice) }
+
+                val p = activeDeck.player
+                if (p.mediaItemCount > 0 && p.playbackState == Player.STATE_READY) {
+                    val pos = p.currentPosition.coerceAtLeast(0L)
+                    p.seekTo(pos)
+                }
+                activeDeck.player.volume = activeFadeLevel * masterVolume
+                secondaryDeck?.player?.volume = secondaryFadeLevel * masterVolume
+            }
+            pendingEarpieceApplyRunnable = runnable
+            handler.postDelayed(runnable, 80L)
+        } else {
+            applyAudioRoutingToDeck(activeDeck, attrs, null)
+            secondaryDeck?.let { applyAudioRoutingToDeck(it, attrs, null) }
+
+            val p = activeDeck.player
+            if (p.mediaItemCount > 0 && p.playbackState == Player.STATE_READY) {
+                val pos = p.currentPosition.coerceAtLeast(0L)
+                p.seekTo(pos)
+            }
+            activeDeck.player.volume = activeFadeLevel * masterVolume
+            secondaryDeck?.player?.volume = secondaryFadeLevel * masterVolume
+        }
     }
 
     private fun scheduleMonitor(delayMs: Long) {
@@ -392,6 +528,12 @@ class DualDeckPlayer private constructor(
     private fun ensureSecondaryDeck(): Deck {
         secondaryDeck?.let { return it }
         val deck = createDeck(appContext, initialVisualsEnabled = false)
+        val preferredDevice = if (earpieceRoutingActive) {
+            ProximityEarController.findEarpieceDevice(appContext)
+        } else {
+            null
+        }
+        applyAudioRoutingToDeck(deck, currentAudioAttributes(), preferredDevice)
         deck.player.volume = 0f
         deck.player.addListener(DeckListener(deck))
         secondaryDeck = deck
@@ -970,11 +1112,13 @@ class DualDeckPlayer private constructor(
     override fun setMediaItems(mediaItems: MutableList<MediaItem>) {
         cancelActiveCrossfadeOnInterrupt(fadeOutMs = 150L, fadeInMs = 0L)
         activeDeck.player.setMediaItems(mediaItems)
+        alignShuffleOrderOnPlayer(activeDeck.player)
     }
 
     override fun setMediaItems(mediaItems: MutableList<MediaItem>, resetPosition: Boolean) {
         cancelActiveCrossfadeOnInterrupt(fadeOutMs = 150L, fadeInMs = 0L)
         activeDeck.player.setMediaItems(mediaItems, resetPosition)
+        alignShuffleOrderOnPlayer(activeDeck.player)
     }
 
     override fun setMediaItems(
@@ -984,6 +1128,7 @@ class DualDeckPlayer private constructor(
     ) {
         cancelActiveCrossfadeOnInterrupt(fadeOutMs = 150L, fadeInMs = 0L)
         activeDeck.player.setMediaItems(mediaItems, startIndex, startPositionMs)
+        alignShuffleOrderOnPlayer(activeDeck.player)
     }
 
     override fun setMediaItem(mediaItem: MediaItem) {
@@ -1004,26 +1149,31 @@ class DualDeckPlayer private constructor(
     override fun addMediaItem(mediaItem: MediaItem) {
         invalidateSecondaryPreload()
         activeDeck.player.addMediaItem(mediaItem)
+        alignShuffleOrderOnPlayer(activeDeck.player)
     }
 
     override fun addMediaItem(index: Int, mediaItem: MediaItem) {
         invalidateSecondaryPreload()
         activeDeck.player.addMediaItem(index, mediaItem)
+        alignShuffleOrderOnPlayer(activeDeck.player)
     }
 
     override fun addMediaItems(mediaItems: MutableList<MediaItem>) {
         invalidateSecondaryPreload()
         activeDeck.player.addMediaItems(mediaItems)
+        alignShuffleOrderOnPlayer(activeDeck.player)
     }
 
     override fun addMediaItems(index: Int, mediaItems: MutableList<MediaItem>) {
         invalidateSecondaryPreload()
         activeDeck.player.addMediaItems(index, mediaItems)
+        alignShuffleOrderOnPlayer(activeDeck.player)
     }
 
     override fun moveMediaItem(currentIndex: Int, newIndex: Int) {
         invalidateSecondaryPreload()
         activeDeck.player.moveMediaItem(currentIndex, newIndex)
+        alignShuffleOrderOnPlayer(activeDeck.player)
     }
 
     override fun moveMediaItems(fromIndex: Int, toIndex: Int, newIndex: Int) {
@@ -1048,11 +1198,13 @@ class DualDeckPlayer private constructor(
     override fun removeMediaItem(index: Int) {
         invalidateSecondaryPreload()
         activeDeck.player.removeMediaItem(index)
+        alignShuffleOrderOnPlayer(activeDeck.player)
     }
 
     override fun removeMediaItems(fromIndex: Int, toIndex: Int) {
         invalidateSecondaryPreload()
         activeDeck.player.removeMediaItems(fromIndex, toIndex)
+        alignShuffleOrderOnPlayer(activeDeck.player)
     }
 
     override fun clearMediaItems() {
@@ -1098,6 +1250,9 @@ class DualDeckPlayer private constructor(
     override fun setShuffleModeEnabled(shuffleModeEnabled: Boolean) {
         invalidateSecondaryPreload()
         activeDeck.player.shuffleModeEnabled = shuffleModeEnabled
+        if (shuffleModeEnabled) {
+            alignShuffleOrderOnPlayer(activeDeck.player)
+        }
     }
 
     override fun getShuffleModeEnabled(): Boolean = activeDeck.player.shuffleModeEnabled
@@ -1313,6 +1468,12 @@ class DualDeckPlayer private constructor(
         private const val SOFT_FADE_IN_MS = 850L
         private const val MANUAL_CROSSFADE_MS = 340L
         private const val MANUAL_SINGLE_FADE_IN_MS = 220L
+
+        const val EXTRA_MANUAL_QUEUE_ENTRY_ID = "fvk_manual_queue_entry_id"
+        fun getManualQueueEntryId(item: MediaItem?): Long? {
+            val id = item?.mediaMetadata?.extras?.getLong(EXTRA_MANUAL_QUEUE_ENTRY_ID, -1L) ?: -1L
+            return if (id > 0L) id else null
+        }
 
         fun create(context: Context, userPrefs: UserPreferences): DualDeckPlayer {
             val appContext = context.applicationContext

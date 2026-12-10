@@ -41,6 +41,12 @@ import com.example.fvkli.ui.search.SearchScreen
 import com.example.fvkli.ui.components.common.FloatingMenuToggleRow
 import com.example.fvkli.models.Track
 import com.example.fvkli.ui.player.VideoExportScreen
+import com.example.fvkli.ui.queue.PlaybackQueueScreen
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.graphics.Color
+import com.example.fvkli.player.ProximityEarController
 
 @Composable
 fun AppRoot(
@@ -52,7 +58,7 @@ fun AppRoot(
     val uiState by viewModel.uiState.collectAsState()
     val playbackState by viewModel.playbackState.collectAsState()
     val downloadQueueState by viewModel.downloadQueueState.collectAsState()
-
+    val isEarScreenBlackout by ProximityEarController.isEarScreenBlackout.collectAsState()
     var fabOffset by remember { mutableStateOf(Offset.Zero) }
     var videoExportTrack by remember { mutableStateOf<Track?>(null) }
     var videoExportStartPosMs by remember { mutableStateOf(0L) }
@@ -127,6 +133,7 @@ fun AppRoot(
                 viewModel.openPlaylistPicker(uiState.selectedTrackIds.toList())
             },
             onShareSelectedTracks = viewModel::shareSelectedTracks,
+            onQueueBadgeClick = { viewModel.setQueueVisible(true) },
             onDeleteSelectedTracks = viewModel::openBatchDeleteTracksDialog,
             onSearchClick = viewModel::onSearchClick,
             onOpenSettings = { viewModel.setSettingsVisible(true) },
@@ -179,6 +186,7 @@ fun AppRoot(
             onRemoveFromPlaylist = viewModel::requestRemoveFromPlaylist,
             onShare = viewModel::shareTrack,
             onEdit = viewModel::openEditTrackDialog,
+            onAddToQueue = viewModel::addToQueue,
             onDelete = viewModel::openDeleteTrackDialog
         )
 
@@ -290,6 +298,18 @@ fun AppRoot(
             onClose = { viewModel.setDownloadsVisible(false) }
         )
 
+        PlaybackQueueScreen(
+            visible = uiState.showQueueScreen,
+            currentTrack = currentTrack,
+            isPlayingFromManualQueue = playbackState.isPlayingFromManualQueue,
+            queueItems = playbackState.manualQueue,
+            tracks = uiState.tracks,
+            onPlayQueueItem = viewModel::playQueueItem,
+            onRemoveQueueItem = viewModel::removeFromQueue,
+            onClearQueue = viewModel::clearQueue,
+            onClose = { viewModel.setQueueVisible(false) }
+        )
+
         SearchScreen(
             visible = uiState.showSearchScreen,
             tracks = uiState.tracks,
@@ -318,6 +338,18 @@ fun AppRoot(
             smartNormalizationEnabled = uiState.smartNormalization,
             onClose = { videoExportTrack = null }
         )
+        if (isEarScreenBlackout) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
+            )
+        }
     }
 
     LibraryDialogsHost(
