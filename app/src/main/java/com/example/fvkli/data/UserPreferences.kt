@@ -127,6 +127,13 @@ class UserPreferences(context: Context) {
             .apply()
     }
 
+    var earpieceProximityEnabled: Boolean
+        get() = prefs.getBoolean(KEY_EARPIECE_PROXIMITY_ENABLED, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_EARPIECE_PROXIMITY_ENABLED, value).apply()
+            _earpieceProximityEnabledFlow.value = value
+        }
+
     companion object {
         private const val PREFS_NAME = "fvkli_prefs"
         private const val KEY_IS_GRID_VIEW = "is_grid_view"
@@ -170,5 +177,10 @@ class UserPreferences(context: Context) {
 
         private val _trackSwipeActionFlow = MutableStateFlow<TrackSwipeAction?>(null)
         val trackSwipeActionFlow: StateFlow<TrackSwipeAction?> = _trackSwipeActionFlow.asStateFlow()
+
+        private const val KEY_EARPIECE_PROXIMITY_ENABLED = "earpiece_proximity_enabled"
+
+        private val _earpieceProximityEnabledFlow = MutableStateFlow<Boolean?>(null)
+        val earpieceProximityEnabledFlow: StateFlow<Boolean?> = _earpieceProximityEnabledFlow.asStateFlow()
     }
 }

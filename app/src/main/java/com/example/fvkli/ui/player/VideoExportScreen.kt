@@ -154,6 +154,14 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
+import com.example.fvkli.ui.components.common.FvkSliderThumb
+import com.example.fvkli.ui.components.common.FvkSliderTrack
 
 private enum class ClipPreset(val label: String, val durationMs: Long?) {
     SEC_15("15s", 15_000L),
@@ -188,7 +196,9 @@ fun VideoExportScreen(
     }
 }
 
+
 @OptIn(UnstableApi::class)
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun VideoExportContent(
     track: Track,
@@ -911,8 +921,7 @@ private fun VideoExportContent(
                         }
                     }
 
-                    // 2. Диапазон клипа (RangeSlider в Custom / Slider в фиксированных пресетах)
-                    // 2. Диапазон клипа: таймкоды по краям сдвигают ползунки к центру + systemGestureExclusion
+
                     if (selectedPreset == ClipPreset.CUSTOM && effectiveRealDurationMs > minCustomLenMs) {
                         Row(
                             modifier = Modifier
@@ -951,11 +960,18 @@ private fun VideoExportContent(
                                 },
                                 valueRange = 0f..effectiveRealDurationMs.toFloat(),
                                 modifier = Modifier.weight(1f),
-                                colors = SliderDefaults.colors(
-                                    thumbColor = FvkColors.TextPrimary,
-                                    activeTrackColor = FvkColors.Accent,
-                                    inactiveTrackColor = Color.White.copy(alpha = 0.18f)
-                                )
+                                startThumb = { FvkSliderThumb() },
+                                endThumb = { FvkSliderThumb() },
+                                track = { state ->
+                                    val span = (state.valueRange.endInclusive - state.valueRange.start).coerceAtLeast(1e-6f)
+                                    FvkSliderTrack(
+                                        startFraction = (state.activeRangeStart - state.valueRange.start) / span,
+                                        endFraction = (state.activeRangeEnd - state.valueRange.start) / span,
+                                        inactiveColor = Color.White.copy(alpha = 0.18f),
+                                        showStartThumb = true
+                                    )
+                                }
+
                             )
                             Text(
                                 text = TimeUtils.formatDuration(activeStartRealMs + activeClipDurationMs),
@@ -995,11 +1011,14 @@ private fun VideoExportContent(
                                 },
                                 valueRange = 0f..maxPresetStartRealMs.toFloat(),
                                 modifier = Modifier.weight(1f),
-                                colors = SliderDefaults.colors(
-                                    thumbColor = FvkColors.TextPrimary,
-                                    activeTrackColor = FvkColors.Accent,
-                                    inactiveTrackColor = Color.White.copy(alpha = 0.18f)
-                                )
+                                thumb = { FvkSliderThumb() },
+                                track = { state ->
+                                    val span = (state.valueRange.endInclusive - state.valueRange.start).coerceAtLeast(1e-6f)
+                                    FvkSliderTrack(
+                                        endFraction = (state.value - state.valueRange.start) / span,
+                                        inactiveColor = Color.White.copy(alpha = 0.18f)
+                                    )
+                                }
                             )
                             Text(
                                 text = TimeUtils.formatDuration(activeStartRealMs + activeClipDurationMs),
@@ -1091,11 +1110,16 @@ private fun VideoExportContent(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(32.dp),
-                            colors = SliderDefaults.colors(
-                                thumbColor = FvkColors.TextPrimary,
-                                activeTrackColor = FvkColors.Accent,
-                                inactiveTrackColor = Color.White.copy(alpha = 0.18f)
-                            )
+                            thumb = { FvkSliderThumb(height = 24.dp) },
+                            track = { state ->
+                                val span = (state.valueRange.endInclusive - state.valueRange.start).coerceAtLeast(1e-6f)
+                                FvkSliderTrack(
+                                    endFraction = (state.value - state.valueRange.start) / span,
+                                    inactiveColor = Color.White.copy(alpha = 0.18f),
+                                    trackHeight = 10.dp,
+                                    thumbHeight = 24.dp
+                                )
+                            }
                         )
 
                         val isLayoutModified = abs(contentScale - 1f) > 0.01f || abs(contentOffsetYNorm) > 0.005f
@@ -1732,6 +1756,7 @@ private fun ExportedVideoPlayerView(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val player = remember(videoFile.absolutePath) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(MediaItem.fromUri(Uri.fromFile(videoFile)))
@@ -1740,20 +1765,34 @@ private fun ExportedVideoPlayerView(
             play()
         }
     }
-    var playing by remember { mutableStateOf(true) }
+    var playing by remember(player) { mutableStateOf(true) }
 
-    DisposableEffect(player) {
-        onDispose { player.release() }
+    DisposableEffect(lifecycleOwner, player) {
+        val playerListener = object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                playing = playWhenReady
+            }
+        }
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                player.pause()
+            }
+        }
+        player.addListener(playerListener)
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+            player.removeListener(playerListener)
+            player.release()
+        }
     }
 
     Box(
         modifier = modifier.clickable {
-            if (player.isPlaying) {
+            if (player.playWhenReady) {
                 player.pause()
-                playing = false
             } else {
                 player.play()
-                playing = true
             }
         }
     ) {

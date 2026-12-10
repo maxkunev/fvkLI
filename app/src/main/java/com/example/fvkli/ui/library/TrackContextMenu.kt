@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 
 @Composable
 fun TrackContextMenuOverlay(
@@ -55,6 +56,7 @@ fun TrackContextMenuOverlay(
     isPlaying: Boolean,
     onDismiss: () -> Unit,
     onSelect: (Track) -> Unit = {},
+    onAddToQueue: (Track) -> Unit = {},
     onAddOrMoveToPlaylist: (Track) -> Unit = {},
     onRemoveFromPlaylist: (Track) -> Unit = {},
     onShare: (Track) -> Unit = {},
@@ -161,6 +163,11 @@ fun TrackContextMenuOverlay(
                         FloatingMenuRow("Select", Icons.Rounded.CheckCircleOutline) {
                             onDismiss()
                             onSelect(selectedTrack)
+                        }
+                        FloatingMenuDivider()
+                        FloatingMenuRow("Add to queue", Icons.AutoMirrored.Rounded.QueueMusic) {
+                            onDismiss()
+                            onAddToQueue(selectedTrack)
                         }
                         FloatingMenuDivider()
                         FloatingMenuRow(

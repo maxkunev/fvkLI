@@ -45,12 +45,16 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToLong
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import com.example.fvkli.ui.components.common.FvkSliderThumb
+import com.example.fvkli.ui.components.common.FvkSliderTrack
+import androidx.compose.material3.ExperimentalMaterial3Api
 
 private const val MIN_CLIP_MS = 500L
 private const val END_SNAP_MS = 100L
 
 private val trackDurationCache = ConcurrentHashMap<String, Long>()
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TrackTrimSection(
     track: Track,
@@ -194,11 +198,19 @@ fun TrackTrimSection(
             },
             valueRange = if (isReady) 0f..totalDurationMs.toFloat() else 0f..1f,
             modifier = Modifier.fillMaxWidth(),
-            colors = SliderDefaults.colors(
-                thumbColor = FvkColors.TextPrimary,
-                activeTrackColor = FvkColors.Accent,
-                inactiveTrackColor = Color.White.copy(alpha = 0.16f)
-            )
+            startThumb = { FvkSliderThumb(height = 24.dp) },
+            endThumb = { FvkSliderThumb(height = 24.dp) },
+            track = { state ->
+                val span = (state.valueRange.endInclusive - state.valueRange.start).coerceAtLeast(1e-6f)
+                FvkSliderTrack(
+                    startFraction = (state.activeRangeStart - state.valueRange.start) / span,
+                    endFraction = (state.activeRangeEnd - state.valueRange.start) / span,
+                    showStartThumb = true,
+                    inactiveColor = Color.White.copy(alpha = 0.16f),
+                    trackHeight = 10.dp,
+                    thumbHeight = 24.dp
+                )
+            }
         )
 
         Spacer(modifier = Modifier.height(4.dp))

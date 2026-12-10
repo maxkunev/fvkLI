@@ -91,6 +91,9 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Waves
 import com.example.fvkli.models.TrackTransitionMode
+import androidx.compose.material.icons.rounded.Hearing
+import com.example.fvkli.player.ProximityEarController
+import androidx.compose.runtime.remember
 
 
 @Composable
@@ -279,6 +282,17 @@ fun SettingsScreen(
                         subtitle = uiState.trackTransitionMode.label,
                         onClick = viewModel::openTransitionDialog
                     )
+                    val hasProximitySensor = remember { ProximityEarController.isSensorAvailable(context) }
+                    if (hasProximitySensor) {
+                        HorizontalDivider(color = FvkColors.Divider)
+                        SettingsSwitchRow(
+                            icon = Icons.Rounded.Hearing,
+                            title = "Ear speaker mode",
+                            subtitle = "Play through the earpiece when held to your ear",
+                            checked = uiState.earpieceProximityEnabled,
+                            onCheckedChange = viewModel::setEarpieceProximityEnabled
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(20.dp))

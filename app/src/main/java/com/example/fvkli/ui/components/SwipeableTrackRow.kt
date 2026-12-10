@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import com.example.fvkli.models.TrackSwipeAction
 import com.example.fvkli.ui.theme.FvkColors
 import kotlinx.coroutines.launch
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 
 @Composable
 fun SwipeableTrackRow(
@@ -83,6 +84,7 @@ fun SwipeableTrackRow(
     val icon = when (swipeAction) {
         TrackSwipeAction.DELETE -> Icons.Filled.Delete
         TrackSwipeAction.SHARE -> Icons.AutoMirrored.Rounded.Shortcut
+        TrackSwipeAction.QUEUE -> Icons.AutoMirrored.Rounded.QueueMusic
         TrackSwipeAction.PLAYLIST -> if (inPlaylist) {
             Icons.Rounded.PlaylistRemove
         } else {
@@ -95,6 +97,7 @@ fun SwipeableTrackRow(
     val shortLabel = when (swipeAction) {
         TrackSwipeAction.DELETE -> "Delete"
         TrackSwipeAction.SHARE -> "Share"
+        TrackSwipeAction.QUEUE -> "Queue"
         TrackSwipeAction.PLAYLIST -> if (inPlaylist) "Remove" else "Playlist"
         TrackSwipeAction.EDIT -> "Edit"
         TrackSwipeAction.NONE -> ""
@@ -103,6 +106,7 @@ fun SwipeableTrackRow(
     val activeColor = when (swipeAction) {
         TrackSwipeAction.DELETE -> Color(0xFFD9383A)
         TrackSwipeAction.SHARE -> Color(0xFF3B7DDD)
+        TrackSwipeAction.QUEUE -> Color(0xFFD9A000)
         TrackSwipeAction.PLAYLIST -> if (inPlaylist) Color(0xFFD97706) else Color(0xFF1AA34A)
         TrackSwipeAction.EDIT -> Color(0xFF6366F1)
         TrackSwipeAction.NONE -> FvkColors.SurfaceElevated

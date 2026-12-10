@@ -73,6 +73,7 @@ data class SettingsUiState(
     val coverVisualizerEnabled: Boolean = true,
     val trackTransitionMode: TrackTransitionMode = TrackTransitionMode.OFF,
     val showTransitionDialog: Boolean = false,
+    val earpieceProximityEnabled: Boolean = false,
 )
 
 sealed interface SettingsEvent {
@@ -97,6 +98,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             beatGlowEnabled = userPrefs.beatGlowEnabled,
             coverVisualizerEnabled = userPrefs.coverVisualizerEnabled,
             trackTransitionMode = userPrefs.trackTransitionMode,
+            earpieceProximityEnabled = userPrefs.earpieceProximityEnabled,
         )
     )
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
@@ -119,6 +121,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun setSmartNormalization(enabled: Boolean) {
         userPrefs.smartNormalization = enabled
         _uiState.update { it.copy(smartNormalization = enabled) }
+    }
+    fun setEarpieceProximityEnabled(enabled: Boolean) {
+        userPrefs.earpieceProximityEnabled = enabled
+        _uiState.update { it.copy(earpieceProximityEnabled = enabled) }
     }
     fun openTransitionDialog() {
         _uiState.update { it.copy(showTransitionDialog = true) }

@@ -43,20 +43,26 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.fvkli.models.DownloadQueueState
 import com.example.fvkli.ui.theme.FvkColors
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 
 @Composable
 fun DownloadFab(
     queueState: DownloadQueueState,
     hideBadge: Boolean,
+    playbackQueueCount: Int,
+    hideQueueBadge: Boolean,
+    badgesEnabled: Boolean = true,
     bottomPadding: Dp,
     onFabClick: () -> Unit,
     onBadgeClick: () -> Unit,
+    onQueueBadgeClick: () -> Unit,
     onFabPositioned: (Offset) -> Unit,
     modifier: Modifier = Modifier
-) {
+){
     val isDownloading = queueState.isDownloading
     val failedCount = queueState.failedCount
     val showBadge = !hideBadge && (isDownloading || failedCount > 0)
+    val showPlaybackQueueBadge = !hideQueueBadge && playbackQueueCount > 0
     val active = queueState.activeTask
 
     Column(
@@ -92,7 +98,7 @@ fun DownloadFab(
                     modifier = Modifier
                         .defaultMinSize(minWidth = 54.dp, minHeight = 32.dp)
                         .clip(CircleShape)
-                        .clickable(onClick = onBadgeClick)
+                        .clickable(enabled = badgesEnabled, onClick = onBadgeClick)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -113,6 +119,47 @@ fun DownloadFab(
                                     .background(FvkColors.Danger)
                             )
                         }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showPlaybackQueueBadge,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
+            val queueAccent = Color(0xFFF5B700)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Surface(
+                    shape = CircleShape,
+                    color = FvkColors.SurfaceElevated,
+                    border = BorderStroke(1.dp, queueAccent.copy(alpha = 0.7f)),
+                    shadowElevation = 8.dp,
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 54.dp, minHeight = 32.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = badgesEnabled, onClick = onQueueBadgeClick)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                            contentDescription = "Playback queue",
+                            tint = queueAccent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "$playbackQueueCount",
+                            color = FvkColors.TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
 

@@ -124,11 +124,20 @@ import com.example.fvkli.player.FvkAudioEngine
 import kotlin.math.exp
 import androidx.compose.material.icons.automirrored.rounded.Shortcut
 import androidx.compose.material.icons.rounded.MovieCreation
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
+import com.example.fvkli.ui.components.common.FvkSliderThumb
+import com.example.fvkli.ui.components.common.FvkSliderTrack
 
 private val SPEED_PRESETS = listOf(0.75f, 1.25f, 1.5f, 2.0f)
 private const val SLOWED_DEFAULT_SPEED = 0.85f
 private const val SPED_UP_DEFAULT_SPEED = 1.20f
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerScreen(
     visible: Boolean,
@@ -351,7 +360,7 @@ fun PlayerScreen(
                 positionMs = AudioPlayer.getCurrentPosition()
                 durationMs = AudioPlayer.getDuration()
             }
-            delay(300L)
+            delay(50L)
         }
     }
 
@@ -786,11 +795,14 @@ fun PlayerScreen(
                         },
                         valueRange = 0f..safeDuration,
                         modifier = Modifier.fillMaxWidth(),
-                        colors = SliderDefaults.colors(
-                            thumbColor = FvkColors.TextPrimary,
-                            activeTrackColor = FvkColors.Accent,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.2f)
-                        )
+                        thumb = { FvkSliderThumb() },
+                        track = { state ->
+                            val span = (state.valueRange.endInclusive - state.valueRange.start).coerceAtLeast(1e-6f)
+                            FvkSliderTrack(
+                                endFraction = (state.value - state.valueRange.start) / span,
+                                inactiveColor = Color.White.copy(alpha = 0.2f)
+                            )
+                        }
                     )
 
                     Row(
@@ -1106,6 +1118,7 @@ private fun PlaybackModesRow(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SpeedControlPopup(
     audioEffects: TrackAudioEffects,
@@ -1317,11 +1330,17 @@ private fun SpeedControlPopup(
                 },
                 valueRange = 0f..1f,
                 modifier = Modifier.fillMaxWidth(),
-                colors = SliderDefaults.colors(
-                    thumbColor = FvkColors.TextPrimary,
-                    activeTrackColor = FvkColors.Accent,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.16f)
-                )
+                thumb = { FvkSliderThumb(height = 24.dp) },
+                track = { state ->
+                    val span = (state.valueRange.endInclusive - state.valueRange.start).coerceAtLeast(1e-6f)
+                    FvkSliderTrack(
+                        endFraction = (state.value - state.valueRange.start) / span,
+                        showStartThumb = true,
+                        inactiveColor = Color.White.copy(alpha = 0.16f),
+                        trackHeight = 10.dp,
+                        thumbHeight = 24.dp
+                    )
+                }
             )
 
             Box(modifier = Modifier.fillMaxWidth()) {
@@ -1593,3 +1612,4 @@ private fun rememberCoverPalette(
     }
     return cached ?: extracted
 }
+

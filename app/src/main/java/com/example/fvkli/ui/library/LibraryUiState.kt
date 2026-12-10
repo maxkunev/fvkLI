@@ -65,6 +65,7 @@ data class LibraryUiState(
 
     val showSettingsScreen: Boolean = false,
     val showDownloadsScreen: Boolean = false,
+    val showQueueScreen: Boolean = false,
     val showSearchScreen: Boolean = false,
     val showPlayerScreen: Boolean = false,
     val showExpandedPlaylists: Boolean = false,

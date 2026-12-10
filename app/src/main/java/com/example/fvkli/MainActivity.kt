@@ -12,7 +12,10 @@ import com.example.fvkli.player.AudioPlayer
 import com.example.fvkli.service.DownloadService
 import com.example.fvkli.ui.AppRoot
 import com.example.fvkli.ui.theme.FvkLITheme
-
+import com.example.fvkli.player.ProximityEarController
+import android.media.AudioManager
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 class MainActivity : ComponentActivity() {
     private var sharedUrlEvent by mutableStateOf<Pair<String, Long>?>(null)
     private var openDownloadsEvent by mutableStateOf<Long?>(null)
@@ -20,10 +23,20 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AudioPlayer.connect(applicationContext)
+        ProximityEarController.init(applicationContext)
         if (savedInstanceState == null) {
             handleIncomingIntent(intent)
         }
+
         setContent {
+            val earRoutingActive by ProximityEarController.earpieceRoutingActive.collectAsState()
+            LaunchedEffect(earRoutingActive) {
+                volumeControlStream = if (earRoutingActive) {
+                    AudioManager.STREAM_VOICE_CALL
+                } else {
+                    AudioManager.USE_DEFAULT_STREAM_TYPE
+                }
+            }
             FvkLITheme {
                 AppRoot(
                     sharedUrlEvent = sharedUrlEvent,
@@ -32,7 +45,15 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+    override fun onStart() {
+        super.onStart()
+        ProximityEarController.onAppForegrounded()
+    }
 
+    override fun onStop() {
+        ProximityEarController.onAppBackgrounded()
+        super.onStop()
+    }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
