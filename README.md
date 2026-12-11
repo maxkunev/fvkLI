@@ -94,14 +94,16 @@ Most music apps lock your library behind constant internet connections, paid sub
 - **Outgoing File Sharing:** Share single tracks from the player or context menu, or batch-share in `Select` mode with clean `Artist - Title` filenames via `FileProvider`.
 
 ### Library, Playlists & Storage Management
+- **Playback Queue ("Up Next"):** Queue any track—including duplicates—to play next without changing playlist order. Queued items persist across playlist switches and work seamlessly with Shuffle and track transitions, with a dedicated Queue screen and left-swipe gesture support.
+- **Ear Speaker Mode:** Hold the phone to your ear while the app is open to turn off the screen and route audio to the top earpiece with synced volume, auto-pause on removal, and a 15-second auto-resume window (automatically skipped when wired or Bluetooth headphones are connected).
 - **Custom Playlists:** Create, rename, drag-and-drop reorder, disband, or delete playlists from the main shelf or expandable overlay, with custom covers and 4-track auto-collages.
-- **Flexible Browsing & Instant Search:** Switch between **List** and **Grid** views, sort your collection, search across tracks and playlists, and swipe/multi-select for batch actions.
-- **Smart Metadata & JSON Backup:** Auto-fetches artwork and splits raw titles into `Artist` and `Title`; selectively export/restore playlists and links via JSON with URL duplicate detection.
-- **Settings & Cache Control:** Toggle visual effects and normalization, inspect library storage usage, clear temporary caches in one tap, and copy diagnostics for bug reports.
+- **Flexible Browsing & Instant Search:** Switch between **List** and **Grid** views, sort your collection, search instantly across tracks and playlists, and swipe/multi-select for batch actions.
+- **Smart Metadata & JSON Backup:** Auto-fetches and optimizes artwork, splits raw titles into `Artist` and `Title`, and lets you selectively export/restore playlists and links via JSON with URL duplicate detection.
+- **Settings & Cache Control:** Toggle visual effects, normalization, and Ear Speaker Mode, manually update `yt-dlp`, inspect library storage usage, clear temporary caches safely in one tap, and copy diagnostics for bug reports.
 
 ## Installation
 
-1. Open the [**Releases**](https://github.com/maxkunev/fvkLI/releases) page (for the newest features, grab **`v2.0.0-beta`**).
+1. Open the [**Releases**](https://github.com/maxkunev/fvkLI/releases) page and grab the latest release.
 2. Download the latest **`LI-v*.apk`** from the **Assets** section.
 3. Open the downloaded file on your Android device (**Android 7.0 / API 24+**) and allow installation from unknown sources if prompted.
 
@@ -118,7 +120,7 @@ Most music apps lock your library behind constant internet connections, paid sub
 | **Video Export** | Android `MediaCodec` + `MediaMuxer` | Native hardware-accelerated H.264 / AAC 9:16 MP4 encoding without FFmpeg |
 | **Media Extractor** | `youtubedl-android` (`yt-dlp`) | On-device stream extraction from YouTube, TikTok, SoundCloud, etc. |
 | **Image Loading** | Coil | Asynchronous cover art loading and memory caching |
-| **Storage & Sharing** | Local JSON + `FileProvider` | Lightweight metadata persistence and secure URI file sharing |
+| **Storage & Sharing** | Room (SQLite) + `FileProvider` | Indexed local library database, JSON backup export/import, and secure URI file sharing |
 
 ## Roadmap
 
@@ -133,6 +135,9 @@ Most music apps lock your library behind constant internet connections, paid sub
 - [x] Selective JSON library export/import with URL duplicate detection
 - [x] Playback speed control (`Slowed / Sped Up`), `Reverb`, `Bass` & Smart Normalization
 - [x] Native 9:16 video clip creator with custom backgrounds, OpenGL visuals & TikTok sharing
+- [x] Playback queue ("Up Next") with duplicate support, Shuffle alignment & dedicated Queue screen
+- [x] Proximity-based Ear Speaker Mode with earpiece routing & auto-pause/resume
+- [x] Local Room (SQLite) library database with automatic legacy migration
 - [ ] Customizable backgrounds for the main full-screen player
 - [ ] Shareable custom visual themes (`.fvktheme` format for backgrounds + particle presets)
 - [ ] Playback queue reordering
