@@ -17,3 +17,9 @@ local.properties
 
 *.apk
 app/release/
+
+# Local Android Studio state
+.idea/deploymentTargetSelector.xml
+.idea/deviceHardwareInput.xml
+.idea/deviceManager.xml
+.idea/misc.xml

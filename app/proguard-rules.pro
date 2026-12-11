@@ -20,4 +20,4 @@
 -dontwarn org.codehaus.mojo.**
 
 # Models fvkLI
--keep class com.example.fvkli.models.** { *; }
+-keep class io.github.maxkunev.fvkli.models.** { *; }
